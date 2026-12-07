@@ -12,3 +12,15 @@ The app downloads the latest Release over Wi-Fi.
 
 Map data © OpenStreetMap contributors, available under the Open Database License (ODbL 1.0): https://www.openstreetmap.org/copyright
 Source extract: Geofabrik, https://download.geofabrik.de/south-america/argentina.html
+
+## Build
+
+`pipeline/` builds the files; `.github/workflows/osm-build.yml` runs it every Monday 06:00 UTC (and on demand) and publishes a Release `osm-YYYY-MM-DD`, keeping the 4 newest.
+
+Locally: Python 3 with `osmium`, Java 21, then
+
+```bash
+PLANETILER_JAR=/path/to/planetiler.jar pipeline/build.sh
+```
+
+`pipeline/schema.sql` must match the app's `poi` / `poiIndex` tables.

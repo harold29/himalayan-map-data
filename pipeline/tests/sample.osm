@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="handwritten test fixture">
+  <node id="1" lat="-47.4450" lon="-70.9280" version="1">
+    <tag k="amenity" v="fuel"/><tag k="name" v="YPF Bajo Caracoles"/><tag k="brand" v="YPF"/>
+    <tag k="opening_hours" v="08:00-20:00"/><tag k="source" v="survey"/>
+  </node>
+  <node id="2" lat="-46.5900" lon="-70.9290" version="1"><tag k="amenity" v="hospital"/></node>
+  <node id="3" lat="-46.5910" lon="-70.9300" version="1"><tag k="amenity" v="doctors"/></node>
+  <node id="4" lat="-46.5920" lon="-70.9310" version="1"><tag k="amenity" v="bank"/><tag k="atm" v="yes"/></node>
+  <node id="5" lat="-46.5930" lon="-70.9320" version="1"><tag k="amenity" v="bank"/></node>
+  <node id="6" lat="-48.7510" lon="-70.2470" version="1"><tag k="tourism" v="camp_site"/></node>
+  <node id="7" lat="-48.7520" lon="-70.2480" version="1"><tag k="tourism" v="hostel"/></node>
+  <node id="8" lat="-48.7530" lon="-70.2490" version="1"><tag k="amenity" v="fast_food"/></node>
+  <node id="9" lat="-48.7540" lon="-70.2500" version="1"><tag k="amenity" v="police"/></node>
+  <node id="10" lat="-48.7550" lon="-70.2510" version="1"><tag k="highway" v="stop"/></node>
+  <node id="20" lat="-48.0000" lon="-70.0000" version="1"/>
+  <node id="21" lat="-48.0000" lon="-70.0010" version="1"/>
+  <node id="22" lat="-48.0010" lon="-70.0010" version="1"/>
+  <node id="23" lat="-48.0010" lon="-70.0000" version="1"/>
+  <way id="100" version="1">
+    <nd ref="20"/><nd ref="21"/><nd ref="22"/><nd ref="23"/><nd ref="20"/>
+    <tag k="amenity" v="fuel"/><tag k="name" v="Estación Gregores"/>
+  </way>
+</osm>

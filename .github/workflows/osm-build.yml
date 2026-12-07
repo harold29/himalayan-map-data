@@ -1,0 +1,80 @@
+name: OSM build
+
+# Weekly offline data for the phone: POI database, vector tiles, manifest.
+# Published as a GitHub Release (assets up to 2 GB each); the phone downloads on Wi-Fi.
+on:
+  schedule:
+    - cron: "0 6 * * 1"   # Mondays 06:00 UTC (03:00 in Argentina)
+  workflow_dispatch:
+  push:
+    paths:
+      - "pipeline/**"
+      - ".github/workflows/osm-build.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: osm-build
+  cancel-in-progress: false
+
+env:
+  PLANETILER_VERSION: "0.11.1"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install osmium
+      - run: python -m unittest discover -s pipeline/tests -v
+
+  build:
+    needs: test
+    # Pushes only run the tests; the full build runs weekly or on demand.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: pip install osmium
+      - name: Get Planetiler
+        run: |
+          curl -fL --retry 4 -o planetiler.jar \
+            "https://github.com/onthegomap/planetiler/releases/download/v${PLANETILER_VERSION}/planetiler.jar"
+      - name: Build
+        env:
+          PLANETILER_JAR: ${{ github.workspace }}/planetiler.jar
+          OUT: ${{ runner.temp }}/out
+        run: |
+          echo "VERSION=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
+          VERSION="$(date -u +%Y-%m-%d)" pipeline/build.sh
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUT: ${{ runner.temp }}/out
+        run: |
+          TAG="osm-${VERSION}"
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" \
+            --title "Offline data ${VERSION}" \
+            --notes "Argentina POIs and vector tiles from the Geofabrik extract. Built by the OSM build workflow." \
+            --latest \
+            "$OUT/manifest.json" "$OUT/pois.sqlite" "$OUT/argentina.pmtiles"
+      - name: Keep the 4 newest builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --limit 100 --json tagName --jq '.[].tagName' \
+            | grep '^osm-' | sort -r | tail -n +5 \
+            | xargs -r -I{} gh release delete {} --yes --cleanup-tag
