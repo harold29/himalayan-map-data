@@ -3,14 +3,15 @@
 #   out/pois.sqlite        POIs in the app's layout (poi + poiIndex R*Tree)
 #   out/argentina.pmtiles  OpenMapTiles-schema vector tiles (Planetiler)
 #   out/manifest.json      version, sizes, SHA-256
-# Needs: python3 with `osmium`, Java 25+, curl. PLANETILER_JAR points at planetiler.jar.
+# Needs: python3 with `osmium`, Java 25+, curl. TILER_JAR points at planetiler.jar.
 set -euo pipefail
+# Planetiler treats any PLANETILER_* environment variable as an option, so none are used here.
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${OUT:-$HERE/out}"
 SRC_URL="${SRC_URL:-https://download.geofabrik.de/south-america/argentina-latest.osm.pbf}"
 VERSION="${VERSION:-$(date -u +%Y-%m-%d)}"
-PLANETILER_JAR="${PLANETILER_JAR:?set PLANETILER_JAR}"
+TILER_JAR="${TILER_JAR:?set TILER_JAR}"
 
 mkdir -p "$OUT"
 PBF="$OUT/argentina-latest.osm.pbf"
@@ -25,7 +26,7 @@ python3 "$HERE/extract_pois.py" "$PBF" "$OUT/pois.sqlite" > "$OUT/poi-counts.jso
 cat "$OUT/poi-counts.json"
 
 echo "== Tiles"
-java -Xmx5g -jar "$PLANETILER_JAR" \
+java -Xmx5g -jar "$TILER_JAR" \
   --osm-path="$PBF" \
   --output="$OUT/argentina.pmtiles" \
   --download \

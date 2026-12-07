@@ -20,7 +20,7 @@ Source extract: Geofabrik, https://download.geofabrik.de/south-america/argentina
 Locally: Python 3 with `osmium`, Java 25, then
 
 ```bash
-PLANETILER_JAR=/path/to/planetiler.jar pipeline/build.sh
+TILER_JAR=/path/to/planetiler.jar pipeline/build.sh
 ```
 
 `pipeline/schema.sql` must match the app's `poi` / `poiIndex` tables.
