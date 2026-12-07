@@ -3,7 +3,7 @@
 #   out/pois.sqlite        POIs in the app's layout (poi + poiIndex R*Tree)
 #   out/argentina.pmtiles  OpenMapTiles-schema vector tiles (Planetiler)
 #   out/manifest.json      version, sizes, SHA-256
-# Needs: python3 with `osmium`, Java 21+, curl. PLANETILER_JAR points at planetiler.jar.
+# Needs: python3 with `osmium`, Java 25+, curl. PLANETILER_JAR points at planetiler.jar.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

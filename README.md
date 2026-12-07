@@ -17,7 +17,7 @@ Source extract: Geofabrik, https://download.geofabrik.de/south-america/argentina
 
 `pipeline/` builds the files; `.github/workflows/osm-build.yml` runs it every Monday 06:00 UTC (and on demand) and publishes a Release `osm-YYYY-MM-DD`, keeping the 4 newest.
 
-Locally: Python 3 with `osmium`, Java 21, then
+Locally: Python 3 with `osmium`, Java 25, then
 
 ```bash
 PLANETILER_JAR=/path/to/planetiler.jar pipeline/build.sh
