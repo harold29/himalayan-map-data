@@ -3,7 +3,7 @@
 Offline map data for Argentina, used by a personal touring app. Each Release holds:
 
 - `argentina.pmtiles`: vector tiles (OpenMapTiles schema), built with Planetiler
-- `pois.sqlite`: fuel stations, hospitals, clinics, police, ATMs, camping, lodging and food, with an R*Tree index
+- `pois.sqlite`: fuel stations, hospitals, clinics, police, ATMs, camping, lodging and food, with an R*Tree index; and Personal's cell tower positions (`tower`, `towerIndex`) for likely dead zones
 - `manifest.json`: version, sizes and SHA-256 of each file, POI counts
 
 The app downloads the latest Release over Wi-Fi.
@@ -12,6 +12,8 @@ The app downloads the latest Release over Wi-Fi.
 
 Map data © OpenStreetMap contributors, available under the Open Database License (ODbL 1.0): https://www.openstreetmap.org/copyright
 Source extract: Geofabrik, https://download.geofabrik.de/south-america/argentina.html
+
+Cell tower positions © OpenCelliD (Unwired Labs), CC BY-SA 4.0: https://opencellid.org. Downloaded with the `OPENCELLID_TOKEN` repository secret.
 
 ## Build
 

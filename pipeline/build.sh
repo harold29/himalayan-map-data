@@ -2,6 +2,7 @@
 # Builds the offline data for the phone from the Geofabrik Argentina extract:
 #   out/pois.sqlite        POIs in the app's layout (poi + poiIndex R*Tree), fuel stations
 #                          merged with the Secretaría de Energía list (add_energia.py)
+#                          and Personal's cell towers from OpenCelliD (add_towers.py, tables tower + towerIndex)
 #   out/argentina.pmtiles  OpenMapTiles-schema vector tiles (Planetiler)
 #   out/manifest.json      version, sizes, SHA-256
 # Needs: python3 with `osmium`, Java 25+, curl. TILER_JAR points at planetiler.jar.
@@ -44,6 +45,38 @@ elif [ -f "$ENERGIA_COPY" ]; then
 else
   # The map is still useful without it; the build goes on with OSM data only.
   echo "::warning::Energía station data not available; building with OSM stations only"
+fi
+
+echo "== Cell towers (OpenCelliD, Personal)"
+# OPENCELLID_TOKEN is a repository secret. OpenCelliD limits downloads per token per day, so the last good
+# file is kept in TOWERS_CACHE (a GitHub Actions cache) and used when the download fails.
+TOWERS_CACHE="${TOWERS_CACHE:-$OUT/towers-cache}"
+TOWERS_CSV="$TOWERS_CACHE/opencellid-722.csv.gz"
+mkdir -p "$TOWERS_CACHE"
+if [ -n "${OPENCELLID_TOKEN:-}" ] \
+   && curl -fsSL --connect-timeout 20 --retry 2 -o "$TOWERS_CSV.new" \
+        "https://opencellid.org/ocid/downloads?token=${OPENCELLID_TOKEN}&type=mcc&file=722.csv.gz" \
+   && gzip -t "$TOWERS_CSV.new" 2>/dev/null; then
+  # A refused download answers with a short text page, not a gzip file; gzip -t catches it.
+  mv "$TOWERS_CSV.new" "$TOWERS_CSV"
+  echo "Using a fresh OpenCelliD file"
+else
+  rm -f "$TOWERS_CSV.new"
+  echo "::warning::OpenCelliD download failed or no token; using the cached file if there is one"
+fi
+if [ -f "$TOWERS_CSV" ]; then
+  python3 "$HERE/add_towers.py" "$TOWERS_CSV" "$OUT/pois.sqlite" > "$OUT/tower-counts.json"
+  cat "$OUT/tower-counts.json"
+  # The manifest's counts are whole numbers only: add the tower totals, keep the per-network ones in the log.
+  python3 - "$OUT/poi-counts.json" "$OUT/tower-counts.json" <<'PY'
+import json, sys
+counts = json.load(open(sys.argv[1])); towers = json.load(open(sys.argv[2]))
+counts["towers"] = towers["towers"]
+json.dump(counts, open(sys.argv[1], "w"), indent=2, sort_keys=True)
+PY
+else
+  # The map works without towers; the phone then shows no dead-zone estimate.
+  echo "::warning::No OpenCelliD data; building without towers"
 fi
 
 echo "== Tiles"

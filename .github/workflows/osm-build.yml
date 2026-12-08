@@ -52,10 +52,19 @@ jobs:
         run: |
           curl -fL --retry 4 -o planetiler.jar \
             "https://github.com/onthegomap/planetiler/releases/download/v${TILER_VERSION}/planetiler.jar"
+      - name: Last OpenCelliD file
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/towers-cache
+          # A new key each run saves the newest file; restore-keys brings back the latest one.
+          key: opencellid-${{ github.run_id }}
+          restore-keys: opencellid-
       - name: Build
         env:
           TILER_JAR: ${{ github.workspace }}/planetiler.jar
           OUT: ${{ runner.temp }}/out
+          TOWERS_CACHE: ${{ runner.temp }}/towers-cache
+          OPENCELLID_TOKEN: ${{ secrets.OPENCELLID_TOKEN }}
         run: |
           echo "VERSION=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
           VERSION="$(date -u +%Y-%m-%d)" pipeline/build.sh
@@ -68,7 +77,7 @@ jobs:
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" \
             --title "Offline data ${VERSION}" \
-            --notes "Argentina POIs and vector tiles from the Geofabrik extract. Built by the OSM build workflow." \
+            --notes "Argentina POIs and vector tiles from the Geofabrik extract, cell towers from OpenCelliD (CC BY-SA 4.0). Built by the OSM build workflow." \
             --latest \
             "$OUT/manifest.json" "$OUT/pois.sqlite" "$OUT/argentina.pmtiles"
       - name: Keep the 4 newest builds
