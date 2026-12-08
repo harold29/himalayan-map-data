@@ -26,3 +26,7 @@ TILER_JAR=/path/to/planetiler.jar pipeline/build.sh
 ```
 
 `pipeline/schema.sql` must match the app's `poi` / `poiIndex` tables.
+
+## Family page
+
+`docs/family/index.html` is the touring app's family live page, published with GitHub Pages (main branch, `docs/`) at https://harold29.github.io/himalayan-map-data/family/. It holds no data: a private link carries a secret after the `#`, and the page reads the rider's latest position from the app's Supabase function with it. The source lives in the app repo (`web/family/index.html`); this is a copy.
