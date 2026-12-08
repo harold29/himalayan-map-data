@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <osm version="0.6" generator="handwritten test fixture">
   <node id="1" lat="-47.4450" lon="-70.9280" version="1">
-    <tag k="amenity" v="fuel"/><tag k="name" v="YPF Bajo Caracoles"/><tag k="brand" v="YPF"/>
+    <tag k="amenity" v="fuel"/><tag k="name" v="YPF Bajo Caracoles"/><tag k="brand" v="YPF"/><tag k="shop" v="convenience"/><tag k="toilets" v="yes"/><tag k="fuel:cng" v="yes"/>
     <tag k="opening_hours" v="08:00-20:00"/><tag k="source" v="survey"/>
   </node>
   <node id="2" lat="-46.5900" lon="-70.9290" version="1"><tag k="amenity" v="hospital"/></node>

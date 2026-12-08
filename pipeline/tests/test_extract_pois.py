@@ -35,6 +35,9 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(row[:5], ("fuel", -47.445, -70.928, "YPF Bajo Caracoles", "08:00-20:00"))
         tags = json.loads(row[5])
         self.assertEqual(tags["brand"], "YPF")
+        self.assertEqual(tags["shop"], "convenience")
+        self.assertEqual(tags["toilets"], "yes")
+        self.assertEqual(tags["fuel:cng"], "yes")
         self.assertNotIn("source", tags)
 
     def test_way_gets_the_centre_of_its_nodes(self):

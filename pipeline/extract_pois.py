@@ -20,6 +20,9 @@ KEPT_TAGS = (
     "name", "brand", "operator", "opening_hours", "phone", "contact:phone", "website",
     "fuel:octane_95", "fuel:octane_98", "fuel:diesel", "payment:cash", "payment:cards",
     "atm", "beds", "emergency", "healthcare", "addr:city", "addr:street", "addr:housenumber",
+    # Fuel station services shown when a station is tapped in the app.
+    "fuel:cng", "fuel:lpg", "shop", "toilets", "compressed_air", "car_wash",
+    "payment:credit_cards", "payment:debit_cards",
 )
 
 
