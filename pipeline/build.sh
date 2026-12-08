@@ -28,10 +28,18 @@ cat "$OUT/poi-counts.json"
 
 echo "== Energía stations (fuels and prices)"
 # The CSV's file name changes with each upload, so ask the data portal (CKAN) for the current link.
+# The portal often refuses connections from outside Argentina (GitHub's runners included), so when the
+# download fails the build uses the copy kept in pipeline/data (refreshed with refresh_energia.sh).
 ENERGIA_CSV="$OUT/surtidor.csv"
-if ENERGIA_URL="$(curl -fsSL --retry 4 "https://datos.energia.gob.ar/api/3/action/package_show?id=precios-en-surtidor" \
+ENERGIA_COPY="$HERE/data/energia-surtidor.csv.gz"
+if ENERGIA_URL="$(curl -fsSL --connect-timeout 20 --retry 2 "https://datos.energia.gob.ar/api/3/action/package_show?id=precios-en-surtidor" \
       | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]["resources"]; print(next(x["url"] for x in r if "314" in x["name"]))')" \
-   && curl -fL --retry 4 -o "$ENERGIA_CSV" "$ENERGIA_URL"; then
+   && curl -fL --connect-timeout 20 --retry 2 -o "$ENERGIA_CSV" "$ENERGIA_URL"; then
+  echo "Using the live Energía file"
+  python3 "$HERE/add_energia.py" "$ENERGIA_CSV" "$OUT/pois.sqlite"
+elif [ -f "$ENERGIA_COPY" ]; then
+  echo "::warning::Energía site not reachable; using the copy in pipeline/data ($(git -C "$HERE" log -1 --format=%cs -- data/energia-surtidor.csv.gz 2>/dev/null || echo 'date unknown'))"
+  gunzip -c "$ENERGIA_COPY" > "$ENERGIA_CSV"
   python3 "$HERE/add_energia.py" "$ENERGIA_CSV" "$OUT/pois.sqlite"
 else
   # The map is still useful without it; the build goes on with OSM data only.
