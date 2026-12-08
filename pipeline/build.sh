@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the offline data for the phone from the Geofabrik Argentina extract:
-#   out/pois.sqlite        POIs in the app's layout (poi + poiIndex R*Tree)
+#   out/pois.sqlite        POIs in the app's layout (poi + poiIndex R*Tree), fuel stations
+#                          merged with the Secretaría de Energía list (add_energia.py)
 #   out/argentina.pmtiles  OpenMapTiles-schema vector tiles (Planetiler)
 #   out/manifest.json      version, sizes, SHA-256
 # Needs: python3 with `osmium`, Java 25+, curl. TILER_JAR points at planetiler.jar.
@@ -24,6 +25,18 @@ curl -fL --retry 4 -o "$PBF.md5" "$SRC_URL.md5"
 echo "== POIs"
 python3 "$HERE/extract_pois.py" "$PBF" "$OUT/pois.sqlite" > "$OUT/poi-counts.json"
 cat "$OUT/poi-counts.json"
+
+echo "== Energía stations (fuels and prices)"
+# The CSV's file name changes with each upload, so ask the data portal (CKAN) for the current link.
+ENERGIA_CSV="$OUT/surtidor.csv"
+if ENERGIA_URL="$(curl -fsSL --retry 4 "https://datos.energia.gob.ar/api/3/action/package_show?id=precios-en-surtidor" \
+      | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]["resources"]; print(next(x["url"] for x in r if "314" in x["name"]))')" \
+   && curl -fL --retry 4 -o "$ENERGIA_CSV" "$ENERGIA_URL"; then
+  python3 "$HERE/add_energia.py" "$ENERGIA_CSV" "$OUT/pois.sqlite"
+else
+  # The map is still useful without it; the build goes on with OSM data only.
+  echo "::warning::Energía station data not available; building with OSM stations only"
+fi
 
 echo "== Tiles"
 java -Xmx5g -jar "$TILER_JAR" \
