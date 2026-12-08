@@ -2,6 +2,7 @@
 # Builds the offline data for the phone from the Geofabrik Argentina extract:
 #   out/pois.sqlite        POIs in the app's layout (poi + poiIndex R*Tree), fuel stations
 #                          merged with the Secretaría de Energía list (add_energia.py)
+#                          opening hours from the Shell and Axion station finders (fetch/add_brand_hours.py)
 #                          and Personal's cell towers from OpenCelliD (add_towers.py, tables tower + towerIndex)
 #   out/argentina.pmtiles  OpenMapTiles-schema vector tiles (Planetiler)
 #   out/manifest.json      version, sizes, SHA-256
@@ -45,6 +46,33 @@ elif [ -f "$ENERGIA_COPY" ]; then
 else
   # The map is still useful without it; the build goes on with OSM data only.
   echo "::warning::Energía station data not available; building with OSM stations only"
+fi
+
+echo "== Station hours (Shell and Axion station finders)"
+# The brands' websites, not open data: they can change or block them. When the fetch fails the build uses
+# the copy kept in pipeline/data (refresh it with: python3 pipeline/fetch_brand_hours.py hours.json && gzip).
+HOURS_JSON="$OUT/brand-hours.json"
+HOURS_COPY="$HERE/data/brand-hours.json.gz"
+HOURS_DATE="$VERSION"
+if python3 "$HERE/fetch_brand_hours.py" "$HOURS_JSON"; then
+  echo "Using live station hours"
+elif [ -f "$HOURS_COPY" ]; then
+  HOURS_DATE="$(git -C "$HERE" log -1 --format=%cs -- data/brand-hours.json.gz 2>/dev/null || echo "$VERSION")"
+  echo "::warning::Station finders not reachable; using the copy in pipeline/data ($HOURS_DATE)"
+  gunzip -c "$HOURS_COPY" > "$HOURS_JSON"
+else
+  HOURS_JSON=""
+  echo "::warning::No brand station hours; building with OSM hours only"
+fi
+if [ -n "$HOURS_JSON" ]; then
+  python3 "$HERE/add_brand_hours.py" "$HOURS_JSON" "$OUT/pois.sqlite" "$HOURS_DATE" > "$OUT/hours-counts.json"
+  cat "$OUT/hours-counts.json"
+  python3 - "$OUT/poi-counts.json" "$OUT/hours-counts.json" <<'PY'
+import json, sys
+counts = json.load(open(sys.argv[1])); hours = json.load(open(sys.argv[2]))
+counts["fuel_with_brand_hours"] = hours["brand_hours_added"] + hours["brand_hours_replaced_osm"]
+json.dump(counts, open(sys.argv[1], "w"), sort_keys=True)
+PY
 fi
 
 echo "== Cell towers (OpenCelliD, Personal)"
