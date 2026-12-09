@@ -132,7 +132,9 @@ echo "== Counts"
 python3 - "$OUT/poi-counts.json" "$OUT/place-counts.json" "$OUT/speed-counts.json" <<'PY'
 import json, sys
 counts = json.load(open(sys.argv[1]))
-counts["places"] = sum(json.load(open(sys.argv[2])).values())
+places = json.load(open(sys.argv[2]))
+counts["repairs"] = places.pop("repair", 0)
+counts["places"] = sum(places.values())
 counts.update(json.load(open(sys.argv[3])))
 json.dump(counts, open(sys.argv[1], "w"), indent=2, sort_keys=True)
 PY

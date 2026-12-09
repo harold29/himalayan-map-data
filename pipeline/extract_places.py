@@ -7,6 +7,9 @@ Tables (separate from poi/poiIndex, so app versions that copy poi rows are not a
   place        city, town, village, hamlet, locality, pass (mountain_pass=yes), border
                (barrier=border_control), viewpoint (tourism=viewpoint); rank orders search results
                (cities first, then by population).
+  repair       motorcycle shops and mechanics (shop=motorcycle, shop=motorcycle_repair, craft=mechanic,
+               shop=car_repair, shop=tyres), with an R*Tree repairIndex. Kept out of the poi table because
+               app versions before Phase 5 can't read an unknown POI kind.
   placeSearch  FTS5 index over name and alternative names, accents folded
                ("Neuquen" finds "Neuquén"); content table is place.
 Ways and areas get the centre of their nodes.
@@ -20,6 +23,8 @@ import osmium
 
 SCHEMA = """
 DROP TABLE IF EXISTS placeSearch;
+DROP TABLE IF EXISTS repairIndex;
+DROP TABLE IF EXISTS repair;
 DROP TABLE IF EXISTS place;
 CREATE TABLE place (
     id INTEGER PRIMARY KEY,
@@ -33,6 +38,17 @@ CREATE TABLE place (
     rank INTEGER NOT NULL
 );
 CREATE INDEX place_on_kind ON place(kind);
+CREATE TABLE repair (
+    id INTEGER PRIMARY KEY,
+    osmId TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    name TEXT,
+    latitude DOUBLE NOT NULL,
+    longitude DOUBLE NOT NULL,
+    openingHours TEXT,
+    tags TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE repairIndex USING rtree(id, minLat, maxLat, minLon, maxLon);
 CREATE VIRTUAL TABLE placeSearch USING fts5(
     name, otherNames, content='place', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
 );
@@ -54,6 +70,22 @@ def kind_of(tags):
     return None
 
 
+REPAIR_KEPT = ("name", "brand", "phone", "contact:phone", "website", "opening_hours", "service:vehicle:motorcycle",
+               "motorcycle:repair", "motorcycle:tyres", "addr:city", "addr:street", "addr:housenumber")
+
+
+def repair_kind_of(tags):
+    """'motorcycle' for motorcycle shops and repairers, 'tyres' for gomerías, 'mechanic' for general ones, or None."""
+    shop = tags.get("shop")
+    if shop in ("motorcycle", "motorcycle_repair") or tags.get("service:vehicle:motorcycle") == "yes":
+        return "motorcycle"
+    if shop == "tyres":
+        return "tyres"
+    if shop == "car_repair" or tags.get("craft") == "mechanic":
+        return "mechanic"
+    return None
+
+
 def population_of(tags):
     try:
         return int(tags.get("population", "").replace(".", "").replace(",", "").strip())
@@ -68,6 +100,15 @@ class Handler(osmium.SimpleHandler):
         self.counts = {}
 
     def _add(self, osm_id, tags, lat, lon):
+        repair = repair_kind_of(tags)
+        if repair:
+            json_tags = json.dumps({k: tags[k] for k in REPAIR_KEPT if k in tags}, ensure_ascii=False, sort_keys=True)
+            cur = self.db.execute(
+                "INSERT OR IGNORE INTO repair (osmId, kind, name, latitude, longitude, openingHours, tags) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (osm_id, repair, tags.get("name"), lat, lon, tags.get("opening_hours"), json_tags))
+            if cur.rowcount:
+                self.db.execute("INSERT INTO repairIndex VALUES (?, ?, ?, ?, ?)", (cur.lastrowid, lat, lat, lon, lon))
+                self.counts["repair"] = self.counts.get("repair", 0) + 1
         kind = kind_of(tags)
         name = tags.get("name")
         if kind is None or not name:
@@ -87,7 +128,7 @@ class Handler(osmium.SimpleHandler):
 
     def way(self, w):
         tags = dict(w.tags)
-        if kind_of(tags) is None:
+        if kind_of(tags) is None and repair_kind_of(tags) is None:
             return
         points = [(nd.lat, nd.lon) for nd in w.nodes if nd.location.valid()]
         if points:
