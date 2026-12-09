@@ -43,7 +43,9 @@ echo "== Test route: Buenos Aires to Mendoza, motorcycle"
 REQUEST='{"locations":[{"lat":-34.6037,"lon":-58.3816},{"lat":-32.8895,"lon":-68.8458}],"costing":"motorcycle","costing_options":{"motorcycle":{"use_highways":1.0,"use_trails":0.0}},"units":"kilometers"}'
 ROUTE_START=$(date +%s%N)
 docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/data" -w /data "$VALHALLA_IMAGE" \
-  valhalla_service /data/valhalla.json route "$REQUEST" > "$OUT/test-route.json"
+  valhalla_service /data/valhalla.json route "$REQUEST" > "$OUT/test-route.json" || {
+  # The CLI exits non-zero when Valhalla answers with an error; the answer says why.
+  echo "::error::Test route failed:"; head -c 2000 "$OUT/test-route.json"; echo; exit 1; }
 ROUTE_MS=$(( ($(date +%s%N) - ROUTE_START) / 1000000 ))
 
 python3 - "$OUT" "$BUILD_SECONDS" "$ROUTE_MS" <<'PY'
