@@ -4,6 +4,9 @@ Offline map data for Argentina, used by a personal touring app. Each Release hol
 
 - `argentina.pmtiles`: vector tiles (OpenMapTiles schema), built with Planetiler
 - `pois.sqlite`: fuel stations, hospitals, clinics, police, ATMs, camping, lodging and food, with an R*Tree index; and Personal's cell tower positions (`tower`, `towerIndex`) for likely dead zones
+- `pois.sqlite` also holds named places (`place`, FTS5 `placeSearch`) for offline search: towns, passes, border posts, viewpoints
+- `speeds.sqlite`: roads with a speed limit or zone tag (`speedWay`, `speedIndex`) and fixed speed cameras (`camera`, `cameraIndex`)
+- `valhalla_tiles.tar`: Valhalla routing tiles for offline routing on the phone (built with `pipeline/build_routing.sh`, Valhalla's Docker image pinned to the version in valhalla-mobile)
 - `manifest.json`: version, sizes and SHA-256 of each file, POI counts
 
 The app downloads the latest Release over Wi-Fi.
