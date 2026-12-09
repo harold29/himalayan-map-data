@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "0 6 * * 1"   # Mondays 06:00 UTC (03:00 in Argentina)
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the Release (off = build and check only, files kept as run artifacts)"
+        type: boolean
+        default: true
   push:
     paths:
       - "pipeline/**"
@@ -132,6 +137,7 @@ jobs:
             --counts "$OUT/poi-counts.json"
           cat "$OUT/manifest.json"
       - name: Publish release
+        if: github.event_name == 'schedule' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
           OUT: ${{ runner.temp }}/out
@@ -144,6 +150,7 @@ jobs:
             --latest \
             "$OUT/manifest.json" "$OUT/pois.sqlite" "$OUT/argentina.pmtiles" "$OUT/speeds.sqlite" $ROUTING
       - name: Keep the 4 newest builds
+        if: github.event_name == 'schedule' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
