@@ -30,7 +30,9 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/data" -w /data "$VALHALLA_I
     --mjolnir-tile-extract /data/valhalla_tiles.tar \
     --mjolnir-admin /data/valhalla_tiles/admins.sqlite \
     --mjolnir-timezone /data/valhalla_tiles/timezones.sqlite \
-    --mjolnir-concurrency "$(nproc)" > /data/valhalla.json
+    --mjolnir-concurrency "$(nproc)" \
+    --service-limits-motorcycle-max-distance 5000000.0 \
+    --service-limits-auto-max-distance 5000000.0 > /data/valhalla.json
   valhalla_build_admins -c /data/valhalla.json /data/argentina-latest.osm.pbf
   valhalla_build_timezones > /data/valhalla_tiles/timezones.sqlite
   valhalla_build_tiles -c /data/valhalla.json /data/argentina-latest.osm.pbf
