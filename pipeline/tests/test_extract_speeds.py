@@ -1,0 +1,103 @@
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import extract_places  # noqa: E402
+import extract_speeds  # noqa: E402
+
+SAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "speeds_sample.osm")
+
+
+class ParseTests(unittest.TestCase):
+    def test_speed_values(self):
+        self.assertEqual(extract_speeds.parse_speed("60"), 60)
+        self.assertEqual(extract_speeds.parse_speed("40 mph"), 64)
+        self.assertEqual(extract_speeds.parse_speed("80;60"), 60)
+        self.assertIsNone(extract_speeds.parse_speed("AR:urban"))
+        self.assertIsNone(extract_speeds.parse_speed("none"))
+        self.assertIsNone(extract_speeds.parse_speed("signals"))
+        self.assertIsNone(extract_speeds.parse_speed("999"))
+
+    def test_zones(self):
+        self.assertEqual(extract_speeds.zone_of({"maxspeed": "AR:urban"}), "urban")
+        self.assertEqual(extract_speeds.zone_of({"zone:maxspeed": "AR:rural"}), "rural")
+        self.assertEqual(extract_speeds.zone_of({"motorroad": "yes"}), "semimotorway")
+        self.assertIsNone(extract_speeds.zone_of({"maxspeed": "60"}))
+
+
+class ExtractSpeedsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        path = os.path.join(cls.tmp, "speeds.sqlite")
+        cls.counts = extract_speeds.extract(SAMPLE, path)
+        cls.db = sqlite3.connect(path)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+
+    def test_counts(self):
+        self.assertEqual(self.counts, {"speedWays": 4, "speedWaysWithLimit": 3, "cameras": 2})
+
+    def test_ways(self):
+        rows = {r[0]: r[1:] for r in self.db.execute(
+            "SELECT wayId, highway, maxForward, maxBackward, zone, oneway, line FROM speedWay")}
+        self.assertEqual(rows[100][:5], ("primary", 60, 60, None, 0))
+        self.assertEqual(rows[101][:5], ("residential", None, None, "urban", 0))
+        self.assertEqual(rows[102][:5], ("trunk", 120, 100, "semimotorway", 0))
+        self.assertEqual(rows[104][:5], ("motorway", 129, 129, None, 1))
+        self.assertNotIn(103, rows)
+        self.assertEqual(json.loads(rows[100][5]), [[-34.6, -58.4], [-34.601, -58.401]])
+
+    def test_index_finds_way(self):
+        ids = [r[0] for r in self.db.execute(
+            "SELECT wayId FROM speedWay JOIN speedIndex ON speedIndex.id = speedWay.id "
+            "WHERE minLat <= -34.6005 AND maxLat >= -34.6005 AND minLon <= -58.4005 AND maxLon >= -58.4005 ORDER BY wayId")]
+        self.assertEqual(ids, [100, 102, 104])
+
+    def test_cameras(self):
+        rows = {r[0]: r[1:] for r in self.db.execute("SELECT osmId, maxspeed, facing FROM camera")}
+        self.assertEqual(rows["node/4"], (80, 45.0))
+        self.assertEqual(rows["node/5"], (100, None))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM cameraIndex").fetchone()[0], 2)
+
+
+class ExtractPlacesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.path = os.path.join(cls.tmp, "pois.sqlite")
+        sqlite3.connect(cls.path).close()
+        cls.counts = extract_places.extract(SAMPLE, cls.path)
+        cls.db = sqlite3.connect(cls.path)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+
+    def test_counts(self):
+        self.assertEqual(self.counts, {"city": 1, "pass": 1})
+
+    def search(self, text):
+        return [r[0] for r in self.db.execute(
+            "SELECT place.name FROM placeSearch JOIN place ON place.id = placeSearch.rowid "
+            "WHERE placeSearch MATCH ? ORDER BY place.rank", (text,))]
+
+    def test_search_folds_accents(self):
+        self.assertEqual(self.search("neuquen*"), ["Neuquén"])
+        self.assertEqual(self.search("NEUQ*"), ["Neuquén"])
+
+    def test_search_other_names(self):
+        self.assertEqual(self.search("cumbre"), ["Paso Cristo Redentor"])
+
+    def test_population(self):
+        self.assertEqual(self.db.execute("SELECT population, rank FROM place WHERE kind='city'").fetchone(), (231198, 1))
+
+    def test_rerun_replaces(self):
+        extract_places.extract(SAMPLE, self.path)
+        self.assertEqual(sqlite3.connect(self.path).execute("SELECT count(*) FROM place").fetchone()[0], 2)

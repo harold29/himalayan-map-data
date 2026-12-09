@@ -4,7 +4,10 @@
 #                          merged with the Secretaría de Energía list (add_energia.py)
 #                          opening hours from the Shell and Axion station finders (fetch/add_brand_hours.py)
 #                          and Personal's cell towers from OpenCelliD (add_towers.py, tables tower + towerIndex)
+#                          and named places for offline search (extract_places.py, tables place + placeSearch)
+#   out/speeds.sqlite      speed limits and fixed speed cameras (extract_speeds.py)
 #   out/argentina.pmtiles  OpenMapTiles-schema vector tiles (Planetiler)
+# Routing tiles are built separately by build_routing.sh (its own job in the workflow).
 #   out/manifest.json      version, sizes, SHA-256
 # Needs: python3 with `osmium`, Java 25+, curl. TILER_JAR points at planetiler.jar.
 set -euo pipefail
@@ -27,6 +30,14 @@ curl -fL --retry 4 -o "$PBF.md5" "$SRC_URL.md5"
 echo "== POIs"
 python3 "$HERE/extract_pois.py" "$PBF" "$OUT/pois.sqlite" > "$OUT/poi-counts.json"
 cat "$OUT/poi-counts.json"
+
+echo "== Places for offline search"
+python3 "$HERE/extract_places.py" "$PBF" "$OUT/pois.sqlite" > "$OUT/place-counts.json"
+cat "$OUT/place-counts.json"
+
+echo "== Speed limits and cameras"
+python3 "$HERE/extract_speeds.py" "$PBF" "$OUT/speeds.sqlite" > "$OUT/speed-counts.json"
+cat "$OUT/speed-counts.json"
 
 echo "== Energía stations (fuels and prices)"
 # The CSV's file name changes with each upload, so ask the data portal (CKAN) for the current link.
@@ -116,7 +127,22 @@ java -Xmx5g -jar "$TILER_JAR" \
   --tmpdir="$OUT/tmp" \
   --force
 
-echo "== Manifest"
-python3 "$HERE/make_manifest.py" "$VERSION" "$OUT/manifest.json" \
-  "$OUT/pois.sqlite" "$OUT/argentina.pmtiles" --counts "$OUT/poi-counts.json"
-cat "$OUT/manifest.json"
+echo "== Counts"
+# Places and speed counts join the POI counts shown in the manifest (whole numbers only).
+python3 - "$OUT/poi-counts.json" "$OUT/place-counts.json" "$OUT/speed-counts.json" <<'PY'
+import json, sys
+counts = json.load(open(sys.argv[1]))
+counts["places"] = sum(json.load(open(sys.argv[2])).values())
+counts.update(json.load(open(sys.argv[3])))
+json.dump(counts, open(sys.argv[1], "w"), indent=2, sort_keys=True)
+PY
+
+# The workflow writes the manifest after the routing job, so it can list valhalla_tiles.tar too.
+if [ -z "${SKIP_MANIFEST:-}" ]; then
+  echo "== Manifest"
+  EXTRA=""
+  [ -f "$OUT/valhalla_tiles.tar" ] && EXTRA="$OUT/valhalla_tiles.tar"
+  python3 "$HERE/make_manifest.py" "$VERSION" "$OUT/manifest.json" \
+    "$OUT/pois.sqlite" "$OUT/argentina.pmtiles" "$OUT/speeds.sqlite" $EXTRA --counts "$OUT/poi-counts.json"
+  cat "$OUT/manifest.json"
+fi

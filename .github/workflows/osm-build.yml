@@ -1,6 +1,7 @@
 name: OSM build
 
-# Weekly offline data for the phone: POI database, vector tiles, manifest.
+# Weekly offline data for the phone: POI database (with places), speed limits and cameras,
+# vector tiles, Valhalla routing tiles, manifest.
 # Published as a GitHub Release (assets up to 2 GB each); the phone downloads on Wi-Fi.
 on:
   schedule:
@@ -20,6 +21,8 @@ concurrency:
 
 env:
   TILER_VERSION: "0.11.1"
+  # Must match the Valhalla version inside valhalla-mobile (the app's routing package), so the tiles load.
+  VALHALLA_IMAGE: ghcr.io/valhalla/valhalla:3.9.2
 
 jobs:
   test:
@@ -65,9 +68,69 @@ jobs:
           OUT: ${{ runner.temp }}/out
           TOWERS_CACHE: ${{ runner.temp }}/towers-cache
           OPENCELLID_TOKEN: ${{ secrets.OPENCELLID_TOKEN }}
+          SKIP_MANIFEST: "1"
+        run: VERSION="$(date -u +%Y-%m-%d)" pipeline/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: data
+          retention-days: 3
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/out/pois.sqlite
+            ${{ runner.temp }}/out/speeds.sqlite
+            ${{ runner.temp }}/out/argentina.pmtiles
+            ${{ runner.temp }}/out/poi-counts.json
+
+  routing:
+    needs: test
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - name: Build routing tiles
+        env:
+          OUT: ${{ runner.temp }}/out
+        run: pipeline/build_routing.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: routing
+          retention-days: 3
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/out/valhalla_tiles.tar
+            ${{ runner.temp }}/out/routing-stats.json
+
+  publish:
+    needs: [build, routing]
+    # A failed routing build must not stop the weekly map and POI update: publish without the routing tar.
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/out
+          merge-multiple: true
+      - name: Manifest
+        env:
+          OUT: ${{ runner.temp }}/out
         run: |
           echo "VERSION=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
-          VERSION="$(date -u +%Y-%m-%d)" pipeline/build.sh
+          ROUTING=""
+          if [ -f "$OUT/valhalla_tiles.tar" ]; then
+            ROUTING="$OUT/valhalla_tiles.tar"
+            cat "$OUT/routing-stats.json"
+          else
+            echo "::warning::No routing tiles this week; publishing without valhalla_tiles.tar"
+          fi
+          echo "ROUTING=$ROUTING" >> "$GITHUB_ENV"
+          python3 pipeline/make_manifest.py "$(date -u +%Y-%m-%d)" "$OUT/manifest.json" \
+            "$OUT/pois.sqlite" "$OUT/argentina.pmtiles" "$OUT/speeds.sqlite" $ROUTING \
+            --counts "$OUT/poi-counts.json"
+          cat "$OUT/manifest.json"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,9 +140,9 @@ jobs:
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" \
             --title "Offline data ${VERSION}" \
-            --notes "Argentina POIs and vector tiles from the Geofabrik extract, cell towers from OpenCelliD (CC BY-SA 4.0). Built by the OSM build workflow." \
+            --notes "Argentina POIs, places, speed limits, vector tiles and Valhalla routing tiles from the Geofabrik extract, cell towers from OpenCelliD (CC BY-SA 4.0). Built by the OSM build workflow." \
             --latest \
-            "$OUT/manifest.json" "$OUT/pois.sqlite" "$OUT/argentina.pmtiles"
+            "$OUT/manifest.json" "$OUT/pois.sqlite" "$OUT/argentina.pmtiles" "$OUT/speeds.sqlite" $ROUTING
       - name: Keep the 4 newest builds
         env:
           GH_TOKEN: ${{ github.token }}
