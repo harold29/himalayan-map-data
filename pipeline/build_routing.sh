@@ -15,8 +15,8 @@ mkdir -p "$OUT"
 PBF="$OUT/argentina-latest.osm.pbf"
 if [ ! -f "$PBF" ]; then
   echo "== Download extract"
-  curl -fL --retry 4 -o "$PBF" "$SRC_URL"
-  curl -fL --retry 4 -o "$PBF.md5" "$SRC_URL.md5"
+  curl -fL --retry 6 --retry-all-errors --retry-delay 30 -o "$PBF" "$SRC_URL"
+  curl -fL --retry 6 --retry-all-errors --retry-delay 30 -o "$PBF.md5" "$SRC_URL.md5"
   (cd "$OUT" && sed "s#  .*#  argentina-latest.osm.pbf#" argentina-latest.osm.pbf.md5 | md5sum -c -)
 fi
 

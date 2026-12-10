@@ -121,9 +121,14 @@ jobs:
           merge-multiple: true
       - name: Manifest
         env:
+          GH_TOKEN: ${{ github.token }}
           OUT: ${{ runner.temp }}/out
         run: |
-          echo "VERSION=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
+          # The phone only installs a newer version, so a second build on the same day gets a suffix
+          # (2026-12-09.2130 sorts after 2026-12-09 and before 2026-12-10).
+          VERSION="$(date -u +%Y-%m-%d)"
+          if gh release view "osm-${VERSION}" >/dev/null 2>&1; then VERSION="${VERSION}.$(date -u +%H%M)"; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           ROUTING=""
           if [ -f "$OUT/valhalla_tiles.tar" ]; then
             ROUTING="$OUT/valhalla_tiles.tar"
@@ -132,7 +137,7 @@ jobs:
             echo "::warning::No routing tiles this week; publishing without valhalla_tiles.tar"
           fi
           echo "ROUTING=$ROUTING" >> "$GITHUB_ENV"
-          python3 pipeline/make_manifest.py "$(date -u +%Y-%m-%d)" "$OUT/manifest.json" \
+          python3 pipeline/make_manifest.py "$VERSION" "$OUT/manifest.json" \
             "$OUT/pois.sqlite" "$OUT/argentina.pmtiles" "$OUT/speeds.sqlite" $ROUTING \
             --counts "$OUT/poi-counts.json"
           cat "$OUT/manifest.json"
@@ -143,7 +148,6 @@ jobs:
           OUT: ${{ runner.temp }}/out
         run: |
           TAG="osm-${VERSION}"
-          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" \
             --title "Offline data ${VERSION}" \
             --notes "Argentina POIs, places, speed limits, vector tiles and Valhalla routing tiles from the Geofabrik extract, cell towers from OpenCelliD (CC BY-SA 4.0). Built by the OSM build workflow." \
