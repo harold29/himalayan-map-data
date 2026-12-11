@@ -81,7 +81,12 @@ class ExtractPlacesTests(unittest.TestCase):
         cls.db.close()
 
     def test_counts(self):
-        self.assertEqual(self.counts, {"city": 1, "pass": 1, "repair": 3})
+        self.assertEqual(self.counts, {"city": 1, "pass": 1, "repair": 3, "toll": 2})
+
+    def test_tolls(self):
+        rows = self.db.execute("SELECT osmId, kind, name, operator FROM toll ORDER BY osmId").fetchall()
+        self.assertEqual(rows, [("node/13", "booth", "Peaje Hudson", "AUBASA"), ("node/14", "gantry", None, None)])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM tollIndex").fetchone()[0], 2)
 
     def test_repairs(self):
         rows = self.db.execute("SELECT osmId, kind, name FROM repair ORDER BY osmId").fetchall()

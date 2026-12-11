@@ -35,6 +35,34 @@ echo "== Places for offline search"
 python3 "$HERE/extract_places.py" "$PBF" "$OUT/pois.sqlite" > "$OUT/place-counts.json"
 cat "$OUT/place-counts.json"
 
+echo "== Safety zones (SNIC crime figures by department)"
+# Ministerio de Seguridad open data on datos.gob.ar. The file's link changes with each upload, so ask the
+# portal (CKAN) for the current department file. Without it the map still builds, with no safety zones.
+SNIC_FILE="$OUT/snic-departamentos"
+if SNIC_URL="$(curl -fsSL --connect-timeout 20 --retry 2 "https://datos.gob.ar/api/3/action/package_search?q=snic+departamentos&rows=20" \
+      | python3 -c '
+import json, sys
+best = None
+for pkg in json.load(sys.stdin)["result"]["results"]:
+    for r in pkg["resources"]:
+        text = (r.get("name", "") + " " + r.get("url", "")).lower()
+        fmt = (r.get("format") or "").lower()
+        if "departament" not in text or fmt not in ("csv", "zip"):
+            continue
+        score = (("anual" in text) * 2) + ("mes" not in text) + ("snic" in text)
+        if best is None or score > best[0]:
+            best = (score, r["url"])
+print(best[1])')" \
+   && curl -fL --connect-timeout 20 --retry 3 --retry-all-errors -o "$SNIC_FILE" "$SNIC_URL"; then
+  echo "SNIC file: $SNIC_URL"
+  python3 "$HERE/add_safety.py" "$PBF" "$SNIC_FILE" "$OUT/pois.sqlite" > "$OUT/safety-counts.json" \
+    || { echo "::warning::SNIC file could not be read; building without safety zones"; echo '{}' > "$OUT/safety-counts.json"; }
+else
+  echo "::warning::SNIC department file not reachable; building without safety zones"
+  echo '{}' > "$OUT/safety-counts.json"
+fi
+cat "$OUT/safety-counts.json"
+
 echo "== Speed limits and cameras"
 python3 "$HERE/extract_speeds.py" "$PBF" "$OUT/speeds.sqlite" > "$OUT/speed-counts.json"
 cat "$OUT/speed-counts.json"
@@ -129,13 +157,15 @@ java -Xmx5g -jar "$TILER_JAR" \
 
 echo "== Counts"
 # Places and speed counts join the POI counts shown in the manifest (whole numbers only).
-python3 - "$OUT/poi-counts.json" "$OUT/place-counts.json" "$OUT/speed-counts.json" <<'PY'
+python3 - "$OUT/poi-counts.json" "$OUT/place-counts.json" "$OUT/speed-counts.json" "$OUT/safety-counts.json" <<'PY'
 import json, sys
 counts = json.load(open(sys.argv[1]))
 places = json.load(open(sys.argv[2]))
 counts["repairs"] = places.pop("repair", 0)
+counts["tolls"] = places.pop("toll", 0)
 counts["places"] = sum(places.values())
 counts.update(json.load(open(sys.argv[3])))
+counts.update({k: v for k, v in json.load(open(sys.argv[4])).items() if k in ("safetyZones", "safetyZonesHigh")})
 json.dump(counts, open(sys.argv[1], "w"), indent=2, sort_keys=True)
 PY
 
