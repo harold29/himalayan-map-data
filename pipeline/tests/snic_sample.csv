@@ -1,0 +1,6 @@
+provincia_id,provincia_nombre,departamento_id,departamento_nombre,anio,codigo_delito_snic_id,codigo_delito_snic_nombre,cantidad_hechos,tasa_hechos
+6,Buenos Aires,6301,Gral. Belgrano,2024,15,Robos (excluye los agravados),100,"500,5"
+6,Buenos Aires,6301,Gral. Belgrano,2024,16,Robos agravados por el resultado de lesiones,10,50
+6,Buenos Aires,6301,Gral. Belgrano,2024,17,Hurtos,300,1500
+6,Buenos Aires,6497,Lujan,2024,15,Robos (excluye los agravados),20,80
+6,Buenos Aires,6497,Lujan,2023,15,Robos (excluye los agravados),999,9999

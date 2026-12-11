@@ -5,6 +5,7 @@ Offline map data for Argentina, used by a personal touring app. Each Release hol
 - `argentina.pmtiles`: vector tiles (OpenMapTiles schema), built with Planetiler
 - `pois.sqlite`: fuel stations, hospitals, clinics, police, ATMs, camping, lodging and food, with an R*Tree index; and Personal's cell tower positions (`tower`, `towerIndex`) for likely dead zones
 - `pois.sqlite` also holds named places (`place`, FTS5 `placeSearch`) for offline search: towns, passes, border posts, viewpoints
+- `pois.sqlite` also holds toll booths and gantries (`toll`, `tollIndex`), and crime-rate safety zones by department (`safetyZone`, `safetyIndex`) from the Ministerio de Seguridad's SNIC figures (datos.gob.ar), matched to OSM department boundaries; awareness only, never used for routing
 - `speeds.sqlite`: roads with a speed limit or zone tag (`speedWay`, `speedIndex`) and fixed speed cameras (`camera`, `cameraIndex`)
 - `valhalla_tiles.tar`: Valhalla routing tiles for offline routing on the phone (built with `pipeline/build_routing.sh`, Valhalla's Docker image pinned to the version in valhalla-mobile)
 - `manifest.json`: version, sizes and SHA-256 of each file, POI counts
@@ -15,6 +16,8 @@ The app downloads the latest Release over Wi-Fi.
 
 Map data © OpenStreetMap contributors, available under the Open Database License (ODbL 1.0): https://www.openstreetmap.org/copyright
 Source extract: Geofabrik, https://download.geofabrik.de/south-america/argentina.html
+
+Crime figures: Sistema Nacional de Información Criminal (SNIC), Ministerio de Seguridad de la Nación, via datos.gob.ar.
 
 Cell tower positions © OpenCelliD (Unwired Labs), CC BY-SA 4.0: https://opencellid.org. Downloaded with the `OPENCELLID_TOKEN` repository secret.
 

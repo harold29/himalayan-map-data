@@ -11,6 +11,8 @@
   <node id="10" lat="-33.10000" lon="-69.10000" version="1"><tag k="shop" v="motorcycle"/><tag k="name" v="Motos Andes"/></node>
   <node id="11" lat="-33.20000" lon="-69.20000" version="1"><tag k="shop" v="tyres"/></node>
   <node id="12" lat="-33.30000" lon="-69.30000" version="1"><tag k="craft" v="mechanic"/></node>
+  <node id="13" lat="-34.80000" lon="-58.60000" version="1"><tag k="barrier" v="toll_booth"/><tag k="name" v="Peaje Hudson"/><tag k="operator" v="AUBASA"/></node>
+  <node id="14" lat="-34.81000" lon="-58.61000" version="1"><tag k="highway" v="toll_gantry"/></node>
   <node id="9" lat="-33.00000" lon="-69.00000" version="1"><tag k="place" v="hamlet"/></node>
   <way id="100" version="1"><nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/><tag k="maxspeed" v="60"/></way>
   <way id="101" version="1"><nd ref="2"/><nd ref="3"/><tag k="highway" v="residential"/><tag k="maxspeed" v="AR:urban"/></way>

@@ -10,6 +10,8 @@ Tables (separate from poi/poiIndex, so app versions that copy poi rows are not a
   repair       motorcycle shops and mechanics (shop=motorcycle, shop=motorcycle_repair, craft=mechanic,
                shop=car_repair, shop=tyres), with an R*Tree repairIndex. Kept out of the poi table because
                app versions before Phase 5 can't read an unknown POI kind.
+  toll         toll booths (barrier=toll_booth) and free-flow gantries (highway=toll_gantry) with name,
+               operator and ref, plus an R*Tree tollIndex.
   placeSearch  FTS5 index over name and alternative names, accents folded
                ("Neuquen" finds "Neuquén"); content table is place.
 Ways and areas get the centre of their nodes.
@@ -24,6 +26,8 @@ import osmium
 SCHEMA = """
 DROP TABLE IF EXISTS placeSearch;
 DROP TABLE IF EXISTS repairIndex;
+DROP TABLE IF EXISTS tollIndex;
+DROP TABLE IF EXISTS toll;
 DROP TABLE IF EXISTS repair;
 DROP TABLE IF EXISTS place;
 CREATE TABLE place (
@@ -49,6 +53,18 @@ CREATE TABLE repair (
     tags TEXT NOT NULL
 );
 CREATE VIRTUAL TABLE repairIndex USING rtree(id, minLat, maxLat, minLon, maxLon);
+CREATE TABLE toll (
+    id INTEGER PRIMARY KEY,
+    osmId TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    name TEXT,
+    operator TEXT,
+    ref TEXT,
+    latitude DOUBLE NOT NULL,
+    longitude DOUBLE NOT NULL,
+    tags TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE tollIndex USING rtree(id, minLat, maxLat, minLon, maxLon);
 CREATE VIRTUAL TABLE placeSearch USING fts5(
     name, otherNames, content='place', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
 );
@@ -86,6 +102,19 @@ def repair_kind_of(tags):
     return None
 
 
+TOLL_KEPT = ("name", "operator", "ref", "fee", "payment:cash", "payment:telepeaje", "toll:motorcar",
+             "charge", "charge:motorcycle", "opening_hours")
+
+
+def toll_kind_of(tags):
+    """'booth' for toll plazas, 'gantry' for free-flow gantries (AUSA), or None."""
+    if tags.get("barrier") == "toll_booth":
+        return "booth"
+    if tags.get("highway") == "toll_gantry":
+        return "gantry"
+    return None
+
+
 def population_of(tags):
     try:
         return int(tags.get("population", "").replace(".", "").replace(",", "").strip())
@@ -109,6 +138,15 @@ class Handler(osmium.SimpleHandler):
             if cur.rowcount:
                 self.db.execute("INSERT INTO repairIndex VALUES (?, ?, ?, ?, ?)", (cur.lastrowid, lat, lat, lon, lon))
                 self.counts["repair"] = self.counts.get("repair", 0) + 1
+        toll = toll_kind_of(tags)
+        if toll:
+            cur = self.db.execute(
+                "INSERT OR IGNORE INTO toll (osmId, kind, name, operator, ref, latitude, longitude, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (osm_id, toll, tags.get("name"), tags.get("operator"), tags.get("ref"), lat, lon,
+                 json.dumps({k: tags[k] for k in TOLL_KEPT if k in tags}, ensure_ascii=False, sort_keys=True)))
+            if cur.rowcount:
+                self.db.execute("INSERT INTO tollIndex VALUES (?, ?, ?, ?, ?)", (cur.lastrowid, lat, lat, lon, lon))
+                self.counts["toll"] = self.counts.get("toll", 0) + 1
         kind = kind_of(tags)
         name = tags.get("name")
         if kind is None or not name:
@@ -128,7 +166,7 @@ class Handler(osmium.SimpleHandler):
 
     def way(self, w):
         tags = dict(w.tags)
-        if kind_of(tags) is None and repair_kind_of(tags) is None:
+        if kind_of(tags) is None and repair_kind_of(tags) is None and toll_kind_of(tags) is None:
             return
         points = [(nd.lat, nd.lon) for nd in w.nodes if nd.location.valid()]
         if points:

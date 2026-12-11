@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="handwritten test fixture">
+  <node id="100" lat="-36" lon="-61" version="1"/>
+  <node id="101" lat="-36" lon="-58" version="1"/>
+  <node id="102" lat="-34" lon="-58" version="1"/>
+  <node id="103" lat="-34" lon="-61" version="1"/>
+  <node id="200" lat="-35.5" lon="-60.5" version="1"/>
+  <node id="201" lat="-35.5" lon="-60" version="1"/>
+  <node id="202" lat="-35" lon="-60" version="1"/>
+  <node id="203" lat="-35" lon="-60.5" version="1"/>
+  <node id="300" lat="-35.5" lon="-59.5" version="1"/>
+  <node id="301" lat="-35.5" lon="-59" version="1"/>
+  <node id="302" lat="-35" lon="-59" version="1"/>
+  <node id="303" lat="-35" lon="-59.5" version="1"/>
+  <node id="400" lat="-35.9" lon="-58.9" version="1"/>
+  <node id="401" lat="-35.9" lon="-58.5" version="1"/>
+  <node id="402" lat="-35.5" lon="-58.5" version="1"/>
+  <node id="403" lat="-35.5" lon="-58.9" version="1"/>
+  <way id="1" version="1"><nd ref="100"/><nd ref="101"/><nd ref="102"/><nd ref="103"/><nd ref="100"/><tag k="boundary" v="administrative"/><tag k="admin_level" v="4"/><tag k="name" v="Provincia de Buenos Aires"/></way>
+  <way id="2" version="1"><nd ref="200"/><nd ref="201"/><nd ref="202"/><nd ref="203"/><nd ref="200"/><tag k="boundary" v="administrative"/><tag k="admin_level" v="5"/><tag k="name" v="Partido de General Belgrano"/></way>
+  <way id="3" version="1"><nd ref="300"/><nd ref="301"/><nd ref="302"/><nd ref="303"/><nd ref="300"/><tag k="boundary" v="administrative"/><tag k="admin_level" v="5"/><tag k="name" v="Luján"/></way>
+  <way id="4" version="1"><nd ref="400"/><nd ref="401"/><nd ref="402"/><nd ref="403"/><nd ref="400"/><tag k="boundary" v="administrative"/><tag k="admin_level" v="5"/><tag k="name" v="Sin Datos"/></way>
+</osm>
