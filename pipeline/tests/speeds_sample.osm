@@ -13,6 +13,10 @@
   <node id="12" lat="-33.30000" lon="-69.30000" version="1"><tag k="craft" v="mechanic"/></node>
   <node id="13" lat="-34.80000" lon="-58.60000" version="1"><tag k="barrier" v="toll_booth"/><tag k="name" v="Peaje Hudson"/><tag k="operator" v="AUBASA"/></node>
   <node id="14" lat="-34.81000" lon="-58.61000" version="1"><tag k="highway" v="toll_gantry"/></node>
+  <node id="15" lat="-34.73000" lon="-58.53000" version="1"><tag k="highway" v="traffic_signals"/><tag k="enforcement" v="traffic_signals"/></node>
+  <node id="16" lat="-34.74000" lon="-58.54000" version="1"><tag k="highway" v="speed_camera"/><tag k="description" v="Detección de violación de luz roja"/><tag k="maxspeed" v="60"/></node>
+  <node id="17" lat="-34.75000" lon="-58.55000" version="1"><tag k="highway" v="speed_camera"/></node>
+  <node id="18" lat="-34.76000" lon="-58.56000" version="1"><tag k="highway" v="speed_camera"/></node>
   <node id="9" lat="-33.00000" lon="-69.00000" version="1"><tag k="place" v="hamlet"/></node>
   <way id="100" version="1"><nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/><tag k="maxspeed" v="60"/></way>
   <way id="101" version="1"><nd ref="2"/><nd ref="3"/><tag k="highway" v="residential"/><tag k="maxspeed" v="AR:urban"/></way>
@@ -21,4 +25,7 @@
   <way id="104" version="1"><nd ref="1"/><nd ref="3"/><tag k="highway" v="motorway"/><tag k="maxspeed" v="80 mph"/></way>
   <way id="105" version="1"><nd ref="5"/><nd ref="6"/><tag k="highway" v="primary"/></way>
   <relation id="500" version="1"><member type="node" ref="5" role="device"/><member type="way" ref="105" role="from"/><tag k="type" v="enforcement"/><tag k="enforcement" v="maxspeed"/><tag k="maxspeed" v="100"/></relation>
+  <relation id="501" version="1"><member type="node" ref="17" role="device"/><tag k="type" v="enforcement"/><tag k="enforcement" v="traffic_signals"/><tag k="name" v="Cámara de semáforo"/></relation>
+  <relation id="502" version="1"><member type="node" ref="18" role="device"/><tag k="type" v="enforcement"/><tag k="enforcement" v="traffic_signals"/></relation>
+  <relation id="503" version="1"><member type="node" ref="18" role="device"/><tag k="type" v="enforcement"/><tag k="enforcement" v="maxspeed"/><tag k="maxspeed" v="60"/></relation>
 </osm>
