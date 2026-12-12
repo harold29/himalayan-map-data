@@ -42,7 +42,8 @@ class ExtractSpeedsTests(unittest.TestCase):
         cls.db.close()
 
     def test_counts(self):
-        self.assertEqual(self.counts, {"speedWays": 4, "speedWaysWithLimit": 3, "cameras": 2})
+        self.assertEqual(self.counts, {"speedWays": 4, "speedWaysWithLimit": 3, "cameras": 6,
+                                       "redLightCameras": 3})
 
     def test_ways(self):
         rows = {r[0]: r[1:] for r in self.db.execute(
@@ -61,10 +62,27 @@ class ExtractSpeedsTests(unittest.TestCase):
         self.assertEqual(ids, [100, 102, 104])
 
     def test_cameras(self):
-        rows = {r[0]: r[1:] for r in self.db.execute("SELECT osmId, maxspeed, facing FROM camera")}
-        self.assertEqual(rows["node/4"], (80, 45.0))
-        self.assertEqual(rows["node/5"], (100, None))
-        self.assertEqual(self.db.execute("SELECT count(*) FROM cameraIndex").fetchone()[0], 2)
+        rows = {r[0]: r[1:] for r in self.db.execute("SELECT osmId, maxspeed, facing, kind FROM camera")}
+        self.assertEqual(rows["node/4"], (80, 45.0, "speed"))
+        self.assertEqual(rows["node/5"], (100, None, "speed"))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM cameraIndex").fetchone()[0], 6)
+
+    def test_red_light_cameras(self):
+        rows = {r[0]: r[1:] for r in self.db.execute("SELECT osmId, maxspeed, kind FROM camera")}
+        # enforcement=traffic_signals on the light itself
+        self.assertEqual(rows["node/15"], (None, "red_light"))
+        # a speed_camera node described as a red-light one; its maxspeed isn't what it checks
+        self.assertEqual(rows["node/16"], (None, "red_light"))
+        # the device of a traffic_signals enforcement relation
+        self.assertEqual(rows["node/17"], (None, "red_light"))
+        # in both a traffic_signals and a maxspeed relation: a speed camera
+        self.assertEqual(rows["node/18"], (60, "speed"))
+
+    def test_camera_kind(self):
+        self.assertEqual(extract_speeds.camera_kind({"highway": "speed_camera"}), "speed")
+        self.assertEqual(extract_speeds.camera_kind({"enforcement": "traffic_signals"}), "red_light")
+        self.assertEqual(extract_speeds.camera_kind({"description": "Cámara de semáforo"}), "red_light")
+        self.assertEqual(extract_speeds.camera_kind({"description": "Cruce en rojo"}, "speed"), "speed")
 
 
 class ExtractPlacesTests(unittest.TestCase):
