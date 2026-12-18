@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Himalayan · Web planner</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
+</head>
+<body>
+<header>
+  <strong>Himalayan · Web planner</strong>
+  <span id="who" class="muted"></span>
+  <button id="signOut" class="small" hidden>Sign out</button>
+</header>
+
+<section id="signIn" class="screen" hidden>
+  <div class="card narrow">
+    <h1>Sign in</h1>
+    <p class="muted">Use the email you added on the phone in <b>Settings › Web planner</b>. You'll get a link by email; open it in this browser.</p>
+    <form id="signInForm">
+      <input id="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+      <button class="primary" type="submit">Email me a link</button>
+    </form>
+    <p id="signInMessage" class="muted"></p>
+  </div>
+</section>
+
+<section id="app" hidden>
+  <aside id="panel">
+    <nav class="tabs">
+      <button data-tab="trips" class="tab active">Trips</button>
+      <button data-tab="plan" class="tab">Plan</button>
+      <button data-tab="events" class="tab">Events</button>
+    </nav>
+
+    <div id="tab-trips" class="tabbody">
+      <button id="newTrip" class="primary">Plan a new trip</button>
+      <div id="tripList"></div>
+    </div>
+
+    <div id="tab-plan" class="tabbody" hidden>
+      <div id="readOnly" class="card warn" hidden>You're riding this trip on the phone, so it can't be changed here until you stop riding it.</div>
+      <label>Name <input id="tripName" maxlength="120" placeholder="Ruta 40 north"></label>
+      <div class="row">
+        <label>Start day <input id="startDate" type="date"></label>
+        <label>Status
+          <select id="status"><option value="draft">Draft</option><option value="planned">Planned</option><option value="finished">Finished</option></select>
+        </label>
+      </div>
+      <div class="row">
+        <label>Road type <select id="profile"></select></label>
+      </div>
+      <div class="row checks">
+        <label><input type="checkbox" id="avoidTolls"> Avoid tolls</label>
+        <label><input type="checkbox" id="avoidHighways"> Avoid highways</label>
+        <label title="Applied on the phone, which has the camera list"><input type="checkbox" id="avoidCameras"> Avoid cameras</label>
+      </div>
+      <div class="search">
+        <input id="search" placeholder="Add a place: town, pass, border crossing…" autocomplete="off">
+        <div id="results"></div>
+      </div>
+      <p class="muted small">Or click the map to add a point. Drag a pin to move it.</p>
+      <div id="stops"></div>
+      <div id="dayList"></div>
+      <div id="summary" class="card"></div>
+      <p id="saveMessage" class="muted"></p>
+      <div class="row">
+        <button id="save" class="primary">Save trip</button>
+        <button id="townReports">Town reports</button>
+        <button id="deleteTrip" class="danger">Delete</button>
+      </div>
+      <div id="reports"></div>
+    </div>
+
+    <div id="tab-events" class="tabbody" hidden>
+      <div class="card">
+        <div class="label">On the map</div>
+        <label><input type="checkbox" data-layer="events" checked> Road news (closures, crashes, protests…)</label>
+        <label><input type="checkbox" data-layer="vialidad" checked> Vialidad road status</label>
+        <label><input type="checkbox" data-layer="smn" checked> SMN weather warnings</label>
+        <label><input type="checkbox" data-layer="crime"> Robberies reported in the news</label>
+        <label><input type="checkbox" data-layer="safety"> SNIC robbery rate by department</label>
+        <p id="eventsStatus" class="muted small"></p>
+      </div>
+      <div class="label">Along this trip</div>
+      <div id="along" class="muted">Open a trip to see what's along it.</div>
+    </div>
+    <footer class="muted small">
+      Map © <a href="https://openfreemap.org" target="_blank" rel="noreferrer">OpenFreeMap</a>, data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>.
+      Route preview: <a href="https://valhalla1.openstreetmap.de" target="_blank" rel="noreferrer">FOSSGIS Valhalla</a>. Search: <a href="https://photon.komoot.io" target="_blank" rel="noreferrer">Photon</a>.
+      Fuentes: Vialidad Nacional, Servicio Meteorológico Nacional, SNIC (Ministerio de Seguridad).
+    </footer>
+  </aside>
+  <main id="map"></main>
+</section>
+<script type="module" src="app.js"></script>
+</body>
+</html>
