@@ -4,16 +4,17 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 import {
   days, decodePolyline, hoursMinutes, isRoutedCurrent, lineKm, locate, move, newPlan, newStop, normalisePlan, PROFILES, PURPOSES,
-  readValhalla, requests, rowForSave, saveProblem, STOP_MINUTES, uuid, valhallaBody,
+  readValhalla, requests, ROLES, roleOf, applyRole, rowForSave, saveProblem, STOP_MINUTES, uuid, valhallaBody,
 } from "./plan.js";
 import {
-  alongTrip, circle, eventColour, isActive, KINDS, SMN_COLOURS, townsForReports, vialidadColour, VIALIDAD_LABELS,
+  alongTrip, circle, eventColour, isActive, KINDS, SEVERITY_LABELS, stretchFeatures, stretchState, windowText, SMN_COLOURS, townsForReports, vialidadColour, VIALIDAD_LABELS,
 } from "./events.js";
 import {
   bearingAt, clock, compass, DEFAULT_RANGE_KM, gaps, hhmm, insertIndex, longestGap, nearLine, ON_ROUTE_KM, pickHour, pointAt,
   coverageGaps, samples, tollPlazas, sky, suggestions, sunset, thin, windLevel, windSide,
 } from "./briefing.js";
 import { addDays, attachDatePicker, longDay, todayAR } from "./datepicker.js";
+import { areaFileName, areaGeoJSON, bboxFrom, bboxKm, coverageShare, inBbox, lineTouches, pointsIn, ringTouches } from "./area.js";
 
 const SUPABASE_URL = "https://zdvhtqefheyltnqmlpaq.supabase.co";
 // Publishable key: meant to be public; every table is protected by row-level security.
@@ -24,7 +25,7 @@ const STYLE = "https://tiles.openfreemap.org/styles/liberty";
 const OPEN_METEO = "https://api.open-meteo.com/v1/forecast";
 const RAINVIEWER = "https://api.rainviewer.com/public/weather-maps.json";
 const AR_BBOX = "-73.6,-55.1,-53.6,-21.7";
-const EVENT_QUERY = "id,kind,route,place,province,lat,lon,radius_km,status,confidence,summary,sources,last_report_at,expires_at";
+const EVENT_QUERY = "id,kind,route,place,province,lat,lon,radius_km,status,confidence,summary,sources,last_report_at,expires_at,details";
 
 const db = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, detectSessionInUrl: true } });
 const $ = (id) => document.getElementById(id);
@@ -254,24 +255,21 @@ function stopRow(s, i, ro) {
     button("↑", "Move up", i === 0 || ro, () => set(() => { t.plan.stops = move(t.plan.stops, i, -1); })),
     button("↓", "Move down", i === last || ro, () => set(() => { t.plan.stops = move(t.plan.stops, i, 1); })),
     button("✕", "Remove", ro, () => set(() => { t.plan.stops.splice(i, 1); })));
-  const kind = el("select", { disabled: ro || i === 0 || i === last });
-  kind.append(el("option", { value: "stop", textContent: "Stop" }), el("option", { value: "via", textContent: "Via (road only)" }));
-  kind.value = s.kind;
-  kind.addEventListener("change", () => set(() => { s.kind = kind.value; if (s.kind === "via") { s.overnight = false; s.purpose = null; s.stopMinutes = null; } }));
+  // One menu: what this point is. Start and Finish move it to the front or the end.
+  const role = roleOf(t.plan.stops, i);
+  const kind = el("select", { disabled: ro || t.plan.stops.length < 2, className: "role" });
+  for (const [key, label] of Object.entries(ROLES)) {
+    const option = el("option", { value: key, textContent: key === "start" && i !== 0 ? "Make it the start" : key === "finish" && i !== last ? "Make it the finish" : label });
+    if ((i === 0 || i === last) && !["start", "finish"].includes(key)) option.disabled = true;
+    kind.append(option);
+  }
+  kind.value = role;
+  kind.addEventListener("change", () => set(() => { t.plan.stops = applyRole(t.plan.stops, i, kind.value); }));
   const opts = el("div", { className: "opts" }, kind);
-  if (s.kind === "stop" && i > 0) {
-    const night = el("input", { type: "checkbox", checked: s.overnight, disabled: ro || i === last });
-    night.addEventListener("change", () => set(() => { s.overnight = night.checked; }));
-    opts.append(el("label", {}, night, "Night here"));
-    if (!s.overnight && i < last) {
-      const purpose = el("select", { disabled: ro });
-      for (const [key, label] of Object.entries(PURPOSES)) purpose.append(el("option", { value: key, textContent: label }));
-      purpose.value = s.purpose ?? "";
-      purpose.addEventListener("change", () => set(() => { s.purpose = purpose.value || null; }));
-      const minutes = el("input", { type: "number", min: 0, max: 720, step: 5, disabled: ro, value: s.stopMinutes ?? "", placeholder: String(STOP_MINUTES[s.purpose] ?? 20) });
-      minutes.addEventListener("change", () => set(() => { s.stopMinutes = minutes.value === "" ? null : Math.max(0, Math.min(720, +minutes.value)); }));
-      opts.append(purpose, minutes, el("span", { className: "muted", textContent: "min" }));
-    }
+  if (["stop", "fuel", "rest", "lunch"].includes(role)) {
+    const minutes = el("input", { type: "number", min: 0, max: 720, step: 5, disabled: ro, value: s.stopMinutes ?? "", placeholder: String(STOP_MINUTES[s.purpose] ?? 20) });
+    minutes.addEventListener("change", () => set(() => { s.stopMinutes = minutes.value === "" ? null : Math.max(0, Math.min(720, +minutes.value)); }));
+    opts.append(minutes, el("span", { className: "muted", textContent: "min stop" }));
   }
   return el("div", { className: `stop ${s.kind}${s.overnight ? " night" : ""}` }, el("div", { className: "num", textContent: s.kind === "via" ? "·" : String(stopNumber(i)) }), name, buttons, opts);
 }
@@ -547,11 +545,25 @@ async function buildBriefing() {
   const cards = [];
 
   // On the road (events, Vialidad, SMN).
-  const { road } = alongTrip(full, state.data);
+  const { road } = alongTrip(full, state.data, new Date(), decodePolyline);
   const roadCard = card("On the road", road.length ? `${road.length} reported` : "");
   if (!road.length) roadCard.append(line("ok-line", "Nothing reported along the route right now (road news, Vialidad, SMN)."));
-  for (const r of road.slice(0, 10)) {
+  for (const r of road.slice(0, 12)) {
     const i = r.item;
+    if (r.type === "stretch") {
+      const { event, stretch } = i;
+      const pass = at(r.km) ?? new Date();
+      const st = stretchState(stretch, pass);
+      if (st.state === "done") continue;
+      const where = [stretch.direction, stretch.from && stretch.to ? `${stretch.from} → ${stretch.to}` : stretch.at ? `at ${stretch.at}` : null].filter(Boolean).join(", ");
+      const title = `${SEVERITY_LABELS[stretch.severity] ?? "Restricted"} · ${stretch.road}`;
+      const youPass = at(r.km) ? `you pass at ${hhmm(pass)}` : "";
+      const detail = st.state === "active" || st.state === "always"
+        ? `${st.window ? `${windowText(st.window)}, ` : ""}${youPass ? `${youPass}: in force then` : "in force now"}. ${where}${stretch.note ? `. ${stretch.note}` : ""}`
+        : `Next ${windowText(st.window)}; ${youPass ? `${youPass}, open then` : "open now"}. ${where}`;
+      roadCard.append(briefRow(when(r.km), title, detail, st.state === "active" || st.state === "always" ? (stretch.severity === "closed" ? "bad" : "warn") : ""));
+      continue;
+    }
     const title = r.type === "event" ? `${KINDS[i.kind] ?? i.kind}${i.route ? ` · ${i.route}` : ""}${i.place ? ` · ${i.place}` : ""}`
       : r.type === "vialidad" ? `Vialidad RN ${i.route}: ${VIALIDAD_LABELS[i.status] ?? i.statusText}` : i.headline;
     const detail = r.type === "event" ? i.summary : r.type === "vialidad" ? i.stretch : i.areaText;
@@ -733,6 +745,8 @@ function setUpMap() {
   map = new maplibregl.Map({ container: "map", style: STYLE, center: [-63.5, -36.5], zoom: 4.2, attributionControl: { compact: true } });
   map.addControl(new maplibregl.NavigationControl(), "top-right");
   map.on("zoomend", thinWeatherMarkers);
+  map.on("move", placeAreaBox);
+  setUpAreaSelect();
   map.on("load", () => {
     const empty = { type: "FeatureCollection", features: [] };
     // Cell coverage: each site a circle of its estimated range in metres (pixels per metre doubles per zoom level;
@@ -740,16 +754,25 @@ function setUpMap() {
     map.addSource("coverage", { type: "geojson", data: empty });
     for (const [o, colour] of [["p", "#00B5E2"], ["m", "#5BC236"], ["c", "#E5332A"]]) {
       map.addLayer({ id: `cov-${o}`, type: "circle", source: "coverage", filter: ["==", ["get", "o"], o], layout: { visibility: "none" }, paint: {
-        "circle-color": colour, "circle-opacity": 0.16, "circle-blur": 0.35,
-        "circle-radius": ["interpolate", ["exponential", 2], ["zoom"], 0, ["/", ["get", "r"], 129800], 22, ["/", ["*", ["get", "r"], 4194304], 129800]],
+        // Zoomed out each site is a visible dot; zoomed in, its reach (OpenCelliD's measured range, at least 3 km:
+        // its range is where phones happened to report, often less than the real reach).
+        "circle-color": colour, "circle-blur": 0.3,
+        "circle-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0.7, 8, 0.35, 11, 0.18],
+        "circle-radius": ["interpolate", ["exponential", 2], ["zoom"],
+          ...[3, 5, 7, 9, 11, 13, 16].flatMap((z) => [z, ["max", 2.5, ["/", ["*", ["max", 3000, ["get", "r"]], 2 ** z], 129800]]])],
       } });
     }
-    for (const id of ["safety", "smn", "vialidad", "events", "crime", "phone", "preview"]) map.addSource(id, { type: "geojson", data: empty });
+    for (const id of ["safety", "smn", "vialidad", "events", "crime", "phone", "preview", "stretches"]) map.addSource(id, { type: "geojson", data: empty });
     map.addLayer({ id: "safety-fill", type: "fill", source: "safety", paint: { "fill-color": ["match", ["get", "level"], "high", "#9B59B6", "medium", "#B39DDB", "#00000000"], "fill-opacity": 0.25 } });
     map.addLayer({ id: "smn-fill", type: "fill", source: "smn", paint: { "fill-color": ["get", "colour"], "fill-opacity": 0.25 } });
     map.addLayer({ id: "smn-line", type: "line", source: "smn", paint: { "line-color": ["get", "colour"], "line-width": 1.5 } });
     map.addLayer({ id: "phone-line", type: "line", source: "phone", paint: { "line-color": "#F5A623", "line-width": 5, "line-opacity": 0.9 } });
     map.addLayer({ id: "preview-line", type: "line", source: "preview", paint: { "line-color": ["case", ["get", "routed"], "#4A90E2", "#9aa3ad"], "line-width": 4, "line-dasharray": [2, 1.5] } });
+    map.addLayer({ id: "stretches-casing", type: "line", source: "stretches", layout: { "line-cap": "round" }, paint: { "line-color": "#111", "line-width": 9, "line-opacity": 0.6 } });
+    map.addLayer({ id: "stretches-line", type: "line", source: "stretches", layout: { "line-cap": "round" }, paint: {
+      "line-color": ["get", "colour"], "line-width": 5.5,
+      "line-dasharray": ["case", ["==", ["get", "state"], "upcoming"], ["literal", [1.5, 1.2]], ["literal", [1, 0]]],
+    } });
     map.addLayer({ id: "vialidad-line", type: "line", source: "vialidad", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": ["get", "colour"], "line-width": 4, "line-dasharray": [1, 1] } });
     map.addLayer({ id: "vialidad-point", type: "circle", source: "vialidad", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-color": ["get", "colour"], "circle-radius": 6, "circle-stroke-color": "#111", "circle-stroke-width": 1 } });
     for (const [name, colour, minzoom, label] of POINT_LAYERS) {
@@ -766,7 +789,7 @@ function setUpMap() {
       map.addLayer({ id: `${id}-ring`, type: "line", source: id, filter: ["==", ["geometry-type"], "Polygon"], paint: { "line-color": ["get", "colour"], "line-width": 1.5 } });
       map.addLayer({ id: `${id}-dot`, type: "circle", source: id, filter: ["==", ["geometry-type"], "Point"], paint: { "circle-color": ["get", "colour"], "circle-radius": 7, "circle-stroke-color": "#111", "circle-stroke-width": 1.5 } });
     }
-    for (const id of ["events-dot", "crime-dot", "vialidad-point", "vialidad-line", "smn-fill", "safety-fill", ...POINT_LAYERS.map((l) => `${l[0]}-dot`)]) {
+    for (const id of [...CLICKABLE, "smn-fill", "safety-fill"]) {
       map.on("click", id, (e) => { e.preventDefault(); popup(e, e.features[0]); });
       map.on("mouseenter", id, () => { map.getCanvas().style.cursor = "pointer"; });
       map.on("mouseleave", id, () => { map.getCanvas().style.cursor = ""; });
@@ -777,11 +800,30 @@ function setUpMap() {
     loadLayerFiles();
   });
   map.on("click", async (e) => {
-    if (e.defaultPrevented || !state.trip || readOnly()) return;
+    if (e.defaultPrevented || !state.trip || readOnly() || selecting) return;
+    // A click on a toll, camera, news item or any other map feature opens its card, not a new stop.
+    const hit = map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: CLICKABLE.filter((id) => map.getLayer(id)) });
+    if (hit.length) return;
     if (!document.querySelector('.tab[data-tab="plan"]').classList.contains("active")) return;
     const { lat, lng } = e.lngLat;
     addStop(lat, lng, await reverse(lat, lng));
   });
+}
+
+let popupRef = null;
+/** Adds a point from the map (a station, hotel…) in the right place on the route, as a fuel stop, night or stop. */
+function addStopAt(lat, lon, name, role) {
+  const stops = state.trip.plan.stops;
+  const stop = newStop(lat, lon, name, {});
+  if (stops.length < 2) { stops.push(stop); changed(); return; }
+  const line = tripLine();
+  const kms = line.length > 1 ? stops.map((st) => locate([st.lon, st.lat], line)?.km ?? 0) : stops.map((_, i) => i);
+  const km = line.length > 1 ? locate([lon, lat], line)?.km ?? Infinity : Infinity;
+  let index = stops.length - 1;
+  for (let i = 1; i < stops.length; i++) if (km < kms[i]) { index = i; break; }
+  stops.splice(index, 0, stop);
+  state.trip.plan.stops = applyRole(stops, index, role);
+  changed();
 }
 
 function popup(e, feature) {
@@ -794,6 +836,19 @@ function popup(e, feature) {
     add("", p.summary);
     for (const s of JSON.parse(p.sources ?? "[]").slice(0, 4)) {
       if (/^https?:\/\//.test(s.url ?? "")) box.append(el("div", { className: "small" }, el("a", { href: s.url, target: "_blank", rel: "noreferrer", textContent: s.title ?? s.source ?? s.url })));
+    }
+  } else if (p.layer === "stretch") {
+    const e = state.data.events.find((x) => x.id === p.eventId);
+    const s = e?.details?.stretches?.[p.index];
+    if (s) {
+      const st = stretchState(s);
+      add("name", `${SEVERITY_LABELS[s.severity] ?? "Restricted"} · ${s.road}`);
+      add("muted small", [s.direction, s.from && s.to ? `${s.from} → ${s.to}` : s.at ? `at ${s.at}` : null].filter(Boolean).join(" · "));
+      add("", st.state === "active" ? `In force now (${windowText(st.window)})` : st.state === "upcoming" ? `Next: ${windowText(st.window)}` : "In force");
+      const later = (s.windows ?? []).filter((w) => !w.end || Date.parse(w.end) > Date.now()).slice(0, 6).map(windowText);
+      if (later.length > 1) add("small", `Times: ${later.join(" · ")}`);
+      add("small", s.note);
+      if (/^https?:\/\//.test(e.details.article ?? "")) box.append(el("div", { className: "small" }, el("a", { href: e.details.article, target: "_blank", rel: "noreferrer", textContent: "Article" })));
     }
   } else if (p.layer === "vialidad") {
     add("name", `Vialidad · RN ${p.route}: ${VIALIDAD_LABELS[p.status] ?? p.statusText}`);
@@ -813,11 +868,21 @@ function popup(e, feature) {
       add("", p.s ? `Súper $${Math.round(p.s)}/L${p.d ? ` (${p.d})` : ""}` : "");
     } else if (which === "lodging") { add("name", p.n || (p.k === "camp" ? "Campsite" : "Hotel")); add("muted small", p.k === "camp" ? "Campsite" : "Hotel"); }
     else { add("name", p.n || "Mechanic"); add("muted small", "Repair shop"); }
+    if (state.trip && !readOnly() && ["fuel", "lodging", "mechanics"].includes(which)) {
+      const [lon, lat] = feature.geometry.coordinates;
+      const name = which === "fuel" ? [p.b, p.n].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" ") || "Fuel" : p.n || (which === "lodging" ? "Overnight" : "Mechanic");
+      const addBtn = el("button", { className: "small secondary", textContent: "Add to trip", style: "margin-top:8px" });
+      addBtn.addEventListener("click", () => {
+        addStopAt(lat, lon, name, which === "fuel" ? "fuel" : which === "lodging" ? "night" : "stop");
+        popupRef?.remove();
+      });
+      box.append(addBtn);
+    }
   } else if (p.layer === "safety") {
     add("name", `${p.department}, ${p.province}`);
     add("", `Robberies ${p.year}: ${p.robberyRate} per 100,000 people (${p.level}). SNIC figures by department: for awareness only.`);
   }
-  new maplibregl.Popup({ closeButton: true }).setLngLat(e.lngLat).setDOMContent(box).addTo(map);
+  popupRef = new maplibregl.Popup({ closeButton: true }).setLngLat(e.lngLat).setDOMContent(box).addTo(map);
 }
 
 function renderMarkers() {
@@ -869,7 +934,11 @@ function tripLine() {
 
 async function loadEvents() {
   const status = [];
-  const { data: events, error } = await db.from("live_event").select(EVENT_QUERY).order("last_report_at", { ascending: false });
+  let { data: events, error } = await db.from("live_event").select(EVENT_QUERY).order("last_report_at", { ascending: false });
+  // Before the `details` column exists (server not updated yet), read events without exact stretches.
+  if (error && /details/.test(error.message)) {
+    ({ data: events, error } = await db.from("live_event").select(EVENT_QUERY.replace(",details", "")).order("last_report_at", { ascending: false }));
+  }
   if (error) status.push(`News events: ${error.message}`);
   state.data.events = (events ?? []).filter((e) => isActive(e));
   try {
@@ -901,6 +970,7 @@ function drawEvents() {
   });
   map.getSource("events").setData({ type: "FeatureCollection", features: eventFeatures(state.data.events.filter((e) => e.kind !== "crime")) });
   map.getSource("crime").setData({ type: "FeatureCollection", features: eventFeatures(state.data.events.filter((e) => e.kind === "crime")) });
+  map.getSource("stretches").setData({ type: "FeatureCollection", features: stretchFeatures(state.data.events, new Date(), decodePolyline) });
   map.getSource("vialidad").setData({ type: "FeatureCollection", features: state.data.stretches.flatMap((s) => {
     const props = { ...s, layer: "vialidad", colour: vialidadColour(s) };
     const ends = [s.from, s.to].filter(Boolean).map((p) => [p.lon, p.lat]);
@@ -913,13 +983,16 @@ function drawEvents() {
   }))) });
 }
 
+let selecting = false;
 const POINT_LAYERS = [
   // [file, colour, min zoom, labels]
   ["tolls", "#F5A623", 5, true], ["cameras", "#E53935", 7, false], ["fuel", "#5fd08a", 7, true],
   ["lodging", "#8e7cc3", 8, true], ["mechanics", "#7fa7c9", 8, true],
 ];
+const CLICKABLE = ["stretches-line", "events-dot", "crime-dot", "vialidad-point", "vialidad-line", "events-ring", "crime-ring",
+  "tolls-dot", "cameras-dot", "fuel-dot", "lodging-dot", "mechanics-dot"];
 const LAYERS = {
-  events: ["events-ring", "events-dot"], crime: ["crime-ring", "crime-dot"], vialidad: ["vialidad-line", "vialidad-point"],
+  events: ["events-ring", "events-dot", "stretches-casing", "stretches-line"], crime: ["crime-ring", "crime-dot"], vialidad: ["vialidad-line", "vialidad-point"],
   smn: ["smn-fill", "smn-line"], safety: ["safety-fill"], radar: ["radar"], covP: ["cov-p"], covM: ["cov-m"], covC: ["cov-c"],
   ...Object.fromEntries(POINT_LAYERS.map(([n, , , label]) => [n, label ? [`${n}-dot`, `${n}-label`] : [`${n}-dot`]])),
 };
@@ -982,8 +1055,8 @@ function renderAlong() {
   box.replaceChildren();
   const line = tripLine();
   if (!state.trip || line.length < 2) { box.append(el("p", { className: "muted", textContent: "Open a trip to see what's along it." })); return; }
-  const { road, crime } = alongTrip(line, state.data);
-  const shown = road.filter((r) => (r.type === "event" && state.layers.events) || (r.type === "vialidad" && state.layers.vialidad) || (r.type === "smn" && state.layers.smn));
+  const { road, crime } = alongTrip(line, state.data, new Date(), decodePolyline);
+  const shown = road.filter((r) => ((r.type === "event" || r.type === "stretch") && state.layers.events) || (r.type === "vialidad" && state.layers.vialidad) || (r.type === "smn" && state.layers.smn));
   if (!shown.length) box.append(el("p", { className: "muted", textContent: "Nothing reported along this trip right now." }));
   for (const r of shown) box.append(alongItem(r));
   if (state.layers.crime && crime.length) {
@@ -995,7 +1068,13 @@ function renderAlong() {
 function alongItem(r) {
   const i = r.item;
   let title, detail, colour;
-  if (r.type === "event") { title = `${KINDS[i.kind] ?? i.kind}${i.route ? ` · ${i.route}` : ""}`; detail = i.summary; colour = eventColour(i); }
+  if (r.type === "stretch") {
+    const { stretch } = i;
+    const st = stretchState(stretch);
+    title = `${SEVERITY_LABELS[stretch.severity] ?? "Restricted"} · ${stretch.road}`;
+    detail = `${st.state === "upcoming" ? `Next ${windowText(st.window)}` : st.window ? `Now, ${windowText(st.window)}` : "In force"}${stretch.note ? `. ${stretch.note}` : ""}`;
+    colour = stretch.severity === "closed" ? "#E53935" : "#F5A623";
+  } else if (r.type === "event") { title = `${KINDS[i.kind] ?? i.kind}${i.route ? ` · ${i.route}` : ""}`; detail = i.summary; colour = eventColour(i); }
   else if (r.type === "vialidad") { title = `Vialidad · RN ${i.route}: ${VIALIDAD_LABELS[i.status] ?? i.statusText}`; detail = `${i.stretch}${i.notes ? `. ${i.notes}` : ""}`; colour = vialidadColour(i); }
   else { title = i.headline; detail = i.areaText; colour = SMN_COLOURS[i.colour]; }
   const node = el("div", { className: "along" },
@@ -1004,6 +1083,132 @@ function alongItem(r) {
     detail ? el("div", { className: "small", textContent: detail }) : null);
   node.style.borderLeftColor = colour;
   return node;
+}
+
+// ---------- Select area: what's in a box on the map right now, and a download of it ----------
+
+$("areaButton").addEventListener("click", () => setSelecting(!selecting));
+function setSelecting(on) {
+  selecting = on;
+  $("areaButton").setAttribute("aria-pressed", String(on));
+  $("mapWrap").classList.toggle("selecting", on);
+  if (!map) return;
+  if (on) { map.dragPan.disable(); map.boxZoom.disable(); } else { map.dragPan.enable(); map.boxZoom.enable(); }
+}
+
+let dragStart = null;
+function setUpAreaSelect() {
+  const canvas = map.getCanvasContainer();
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!selecting || e.button !== 0) return;
+    const r = canvas.getBoundingClientRect();
+    dragStart = [e.clientX - r.left, e.clientY - r.top];
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!dragStart) return;
+    const r = canvas.getBoundingClientRect();
+    const p = [e.clientX - r.left, e.clientY - r.top];
+    Object.assign($("areaBox").style, { left: `${Math.min(p[0], dragStart[0])}px`, top: `${Math.min(p[1], dragStart[1])}px`, width: `${Math.abs(p[0] - dragStart[0])}px`, height: `${Math.abs(p[1] - dragStart[1])}px` });
+    $("areaBox").hidden = false;
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (!dragStart) return;
+    const r = canvas.getBoundingClientRect();
+    const end = [e.clientX - r.left, e.clientY - r.top];
+    const start = dragStart;
+    dragStart = null;
+    if (Math.abs(end[0] - start[0]) < 8 || Math.abs(end[1] - start[1]) < 8) { $("areaBox").hidden = true; return; }
+    const a = map.unproject(start), b = map.unproject(end);
+    setSelecting(false);
+    showArea(bboxFrom([a.lng, a.lat], [b.lng, b.lat]));
+  });
+}
+
+let currentArea = null;
+async function showArea(bbox, refresh = false) {
+  currentArea = bbox;
+  const card = $("areaCard");
+  card.hidden = false;
+  card.replaceChildren(el("div", { className: "muted small", textContent: "Reading what's in this area…" }));
+  if (refresh) await loadEvents();
+  const files = await ensureFiles(["coverage", "fuel", "lodging", "mechanics", "tolls", "cameras", "towns"]);
+  const takenAt = new Date();
+  const size = bboxKm(bbox);
+  const feats = (n) => files[n]?.features ?? [];
+  const pointFeature = (x, props) => ({ type: "Feature", properties: props, geometry: { type: "Point", coordinates: [x.lon, x.lat] } });
+  const events = state.data.events.filter((e) => isActive(e) && inBbox([e.lon, e.lat], bbox));
+  const roadEvents = events.filter((e) => e.kind !== "crime"), crime = events.filter((e) => e.kind === "crime");
+  const stretchLines = stretchFeatures(state.data.events, takenAt, decodePolyline).filter((f) => lineTouches(f.geometry.coordinates, bbox));
+  const vialidad = state.data.stretches.filter((s) => [s.from, s.to].some((p) => p && inBbox([p.lon, p.lat], bbox)));
+  const warnings = state.data.warnings.filter((w) => w.polygons.some((ring) => ringTouches(ring, bbox)));
+  const sites = feats("coverage");
+  const center = [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2];
+  const weather = await currentWeather(center);
+  if (currentArea !== bbox) return;
+
+  const row = (label, value) => el("div", { className: "row2" }, el("span", { textContent: label }), el("span", { textContent: value }));
+  const head = el("div", { className: "ctitle" }, "This area", el("span", { className: "right muted small", textContent: `${Math.round(size.width)} × ${Math.round(size.height)} km · ${hhmm(takenAt)}` }));
+  const parts = [head];
+  if (weather) parts.push(row("Weather now", `${Math.round(weather.temperature_2m)}°, ${sky(weather.weather_code)}, wind ${Math.round(weather.wind_speed_10m)} gusts ${Math.round(weather.wind_gusts_10m)} km/h from the ${compass(weather.wind_direction_10m)}`));
+  parts.push(row("Road news", roadEvents.length ? `${roadEvents.length} in force${stretchLines.length ? `, ${stretchLines.length} exact stretches` : ""}` : "nothing reported"));
+  for (const e of roadEvents.slice(0, 4)) parts.push(el("div", { className: "small muted", textContent: `• ${KINDS[e.kind] ?? e.kind}${e.route ? ` · ${e.route}` : ""}: ${e.summary ?? ""}` }));
+  parts.push(row("Vialidad", vialidad.length ? `${vialidad.length} problem${vialidad.length > 1 ? "s" : ""}` : "nothing"));
+  parts.push(row("SMN warnings", warnings.length ? warnings.map((w) => w.headline).slice(0, 2).join("; ") : "none"));
+  parts.push(row("Robberies in the news", String(crime.length)));
+  parts.push(el("div", { className: "ctitle", style: "margin-top:10px", textContent: "Cell coverage (estimate)" }));
+  if (!files.coverage) parts.push(el("div", { className: "muted small", textContent: "Coverage map not published yet." }));
+  else {
+    for (const [o, name, colour] of [["p", "Personal", "#00B5E2"], ["m", "Movistar", "#5BC236"], ["c", "Claro", "#E5332A"]]) {
+      const mine = sites.filter((f) => f.properties.o === o);
+      const share = coverageShare(mine, bbox);
+      const bar = el("div", { className: "bar" }, el("i", { style: `width:${Math.round(share * 100)}%;background:${colour}` }));
+      parts.push(el("div", { style: "padding:4px 0" }, row(name, `${Math.round(share * 100)}% of the area · ${pointsIn(mine, bbox).length} sites`), bar));
+    }
+  }
+  const counts = { fuel: pointsIn(feats("fuel"), bbox), lodging: pointsIn(feats("lodging"), bbox), mechanics: pointsIn(feats("mechanics"), bbox), tolls: pointsIn(feats("tolls"), bbox), cameras: pointsIn(feats("cameras"), bbox) };
+  parts.push(row("Fuel · lodging · mechanics", `${counts.fuel.length} · ${counts.lodging.length} · ${counts.mechanics.length}`));
+  parts.push(row("Tolls · cameras", `${counts.tolls.length} · ${counts.cameras.length}`));
+
+  const download = el("button", { className: "primary small", textContent: "Download" });
+  download.addEventListener("click", () => {
+    const data = areaGeoJSON(bbox, takenAt.toISOString(), {
+      roadNews: roadEvents.map((e) => pointFeature(e, { kind: e.kind, route: e.route, place: e.place, status: e.status, summary: e.summary, last_report_at: e.last_report_at, sources: (e.sources ?? []).map((s) => s.url) })),
+      stretches: stretchLines.map((f) => { const ev = state.data.events.find((x) => x.id === f.properties.eventId); const st = ev.details.stretches[f.properties.index]; return { ...f, properties: { road: st.road, direction: st.direction, from: st.from, to: st.to, severity: st.severity, windows: st.windows, note: st.note, state: f.properties.state } }; }),
+      vialidad: vialidad.map((s) => ({ type: "Feature", properties: { route: s.route, status: s.status, stretch: s.stretch, notes: s.notes }, geometry: s.from && s.to ? { type: "LineString", coordinates: [[s.from.lon, s.from.lat], [s.to.lon, s.to.lat]] } : { type: "Point", coordinates: [(s.from ?? s.to).lon, (s.from ?? s.to).lat] } })),
+      smn: warnings.flatMap((w) => w.polygons.map((ring) => ({ type: "Feature", properties: { headline: w.headline, colour: w.colour, expires: w.expires }, geometry: { type: "Polygon", coordinates: [ring] } }))),
+      crime: crime.map((e) => pointFeature(e, { summary: e.summary, place: e.place, last_report_at: e.last_report_at })),
+      coverage: pointsIn(sites, bbox), ...counts,
+      weather: weather ? [{ type: "Feature", properties: { ...weather }, geometry: { type: "Point", coordinates: center } }] : [],
+    });
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/geo+json" }));
+    const a = el("a", { href: url, download: areaFileName(takenAt) });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  });
+  const again = el("button", { className: "secondary small", textContent: "Refresh" });
+  again.addEventListener("click", () => showArea(bbox, true));
+  const close = el("button", { className: "ghost small", textContent: "✕", title: "Close" });
+  close.addEventListener("click", () => { $("areaCard").hidden = true; $("areaBox").hidden = true; currentArea = null; });
+  parts.push(el("div", { className: "actions" }, download, again, close));
+  parts.push(el("div", { className: "muted small", style: "margin-top:6px", textContent: "GeoJSON file: opens in Google Earth, QGIS, geojson.io and most map apps." }));
+  card.replaceChildren(...parts);
+  // Keep the box on the map where it was drawn, as the map moves.
+  placeAreaBox();
+}
+
+function placeAreaBox() {
+  if (!currentArea || !map) return;
+  const a = map.project([currentArea[0], currentArea[3]]), b = map.project([currentArea[2], currentArea[1]]);
+  Object.assign($("areaBox").style, { left: `${a.x}px`, top: `${a.y}px`, width: `${b.x - a.x}px`, height: `${b.y - a.y}px` });
+  $("areaBox").hidden = false;
+}
+
+async function currentWeather([lon, lat]) {
+  try {
+    const res = await fetch(`${OPEN_METEO}?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&current=temperature_2m,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation&wind_speed_unit=kmh&timezone=GMT`);
+    return res.ok ? (await res.json()).current : null;
+  } catch (_) { return null; }
 }
 
 start();
