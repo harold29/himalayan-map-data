@@ -46,7 +46,8 @@ async function start() {
   show(data.session);
 }
 
-let shown = null;
+// undefined until the first answer, so "no session" (null) still shows the sign-in form.
+let shown;
 function show(session) {
   const id = session?.user?.id ?? null;
   if (id === shown) return;
