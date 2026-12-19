@@ -11,7 +11,7 @@ import {
 } from "./events.js";
 import {
   bearingAt, clock, compass, DEFAULT_RANGE_KM, gaps, hhmm, insertIndex, longestGap, nearLine, ON_ROUTE_KM, pickHour, pointAt,
-  coverageGaps, samples, sky, suggestions, sunset, thin, windLevel, windSide,
+  coverageGaps, samples, tollPlazas, sky, suggestions, sunset, thin, windLevel, windSide,
 } from "./briefing.js";
 import { addDays, attachDatePicker, longDay, todayAR } from "./datepicker.js";
 
@@ -384,6 +384,8 @@ async function addStop(lat, lon, place) {
   if (readOnly()) return;
   state.trip.plan.stops.push(newStop(lat, lon, place?.name ?? null, place ?? {}));
   changed();
+  if (state.trip.plan.stops.length >= 2 && !map.getBounds().contains([lon, lat])) fitToPlan();
+  else if (state.trip.plan.stops.length === 2) fitToPlan();
 }
 
 // ---------- Route preview ----------
@@ -614,11 +616,11 @@ async function buildBriefing() {
   }
 
   // Tolls and cameras.
-  const tolls = nearLine(feats("tolls"), fine, ON_ROUTE_KM.toll);
+  const tolls = tollPlazas(nearLine(feats("tolls"), fine, ON_ROUTE_KM.toll));
   const cams = nearLine(feats("cameras"), fine, ON_ROUTE_KM.camera);
   const tcCard = card("Tolls and cameras", files.tolls ? "" : "layer not available");
-  tcCard.append(line(tolls.length ? "" : "ok-line", tolls.length ? `${tolls.length} toll${tolls.length > 1 ? "s" : ""} on the route${t.plan.avoid.tolls ? " (avoid tolls is on, but the route still passes these)" : ""}.` : "No tolls on the route."));
-  for (const x of tolls.slice(0, 8)) tcCard.append(briefRow(when(x.km), x.f.properties.n || "Toll", x.f.properties.op ?? "", ""));
+  tcCard.append(line(tolls.length ? "" : "ok-line", tolls.length ? `${tolls.length} toll plaza${tolls.length > 1 ? "s" : ""} on or beside the route (ramp booths can show up too)${t.plan.avoid.tolls ? " (avoid tolls is on, but the route still passes these)" : ""}.` : "No tolls on the route."));
+  for (const x of tolls.slice(0, 8)) tcCard.append(briefRow(when(x.km), x.name || "Toll", x.op, ""));
   const kinds = {};
   for (const x of cams) kinds[x.f.properties.k ?? "speed"] = (kinds[x.f.properties.k ?? "speed"] ?? 0) + 1;
   tcCard.append(line(cams.length ? "warn-line" : "ok-line", cams.length ? `${cams.length} camera${cams.length > 1 ? "s" : ""} on the route (${Object.entries(kinds).map(([k, v]) => `${v} ${k.replace("_", " ")}`).join(", ")}). The phone warns before each.` : "No cameras mapped on the route."));
@@ -714,6 +716,15 @@ function drawWeatherMarkers(rows) {
       el("b", { textContent: `${Math.round(p.h.temp)}°` }), arrow, `${Math.round(p.h.gust)}`, el("span", { className: "muted", textContent: hhmm(p.at) }));
     weatherMarkers.push(new maplibregl.Marker({ element: node }).setLngLat([p.lon, p.lat]).addTo(map));
   }
+  thinWeatherMarkers();
+}
+
+/** Zoomed out, only a few weather chips (they'd cover each other); all of them from zoom 7. */
+function thinWeatherMarkers() {
+  const n = weatherMarkers.length;
+  const zoom = map.getZoom();
+  const keep = zoom >= 7 ? 1 : Math.max(1, Math.ceil(n / (zoom >= 5.5 ? 8 : 4)));
+  weatherMarkers.forEach((m, i) => { m.getElement().hidden = !(i % keep === 0 || i === n - 1); });
 }
 
 // ---------- Map ----------
@@ -721,6 +732,7 @@ function drawWeatherMarkers(rows) {
 function setUpMap() {
   map = new maplibregl.Map({ container: "map", style: STYLE, center: [-63.5, -36.5], zoom: 4.2, attributionControl: { compact: true } });
   map.addControl(new maplibregl.NavigationControl(), "top-right");
+  map.on("zoomend", thinWeatherMarkers);
   map.on("load", () => {
     const empty = { type: "FeatureCollection", features: [] };
     // Cell coverage: each site a circle of its estimated range in metres (pixels per metre doubles per zoom level;

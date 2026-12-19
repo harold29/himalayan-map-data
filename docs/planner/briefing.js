@@ -269,7 +269,9 @@ export function suggestions({ totalKm, legs, at, rangeKm = DEFAULT_RANGE_KM, fue
     const p = placeNear(g.fromKm, any, 10);
     out.push({ type: "signal", km: p?.km ?? g.fromKm, name: p?.name ?? null, lon: p?.lon, lat: p?.lat, gapKm: g.km });
   }
-  return out.sort((a, b) => a.km - b.km);
+  // A fuel or lunch stop near a rest is the rest.
+  const breaks = out.filter((s) => s.type === "fuel" || s.type === "lunch");
+  return out.filter((s) => s.type !== "rest" || !breaks.some((b) => Math.abs(b.km - s.km) <= 40)).sort((a, b) => a.km - b.km);
 }
 
 /** First km in [from, to] (1 km steps) where test(localHours, date) holds; null if none. */
@@ -319,5 +321,17 @@ export function coverageGaps(sites, line, totalKm, minKm = COVERAGE_GAP_KM) {
     covered = Math.max(covered, b);
   }
   if (totalKm - covered > minKm) out.push({ fromKm: covered, toKm: totalKm, km: totalKm - covered });
+  return out;
+}
+
+/** Toll booths near the route grouped into plazas: both directions and lanes within 1.5 km count once. */
+export function tollPlazas(found) {
+  const out = [];
+  for (const x of found) {
+    const name = (x.f.properties.n ?? "").replace(/\s+(ascendente|descendente|norte|sur|ida|vuelta)$/i, "").trim();
+    const last = out.at(-1);
+    if (last && x.km - last.km <= 1.5) { if (!last.name && name) last.name = name; continue; }
+    out.push({ km: x.km, name, op: x.f.properties.op ?? "" });
+  }
   return out;
 }
