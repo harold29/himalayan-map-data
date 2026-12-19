@@ -5,16 +5,16 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import {
   days, decodePolyline, hoursMinutes, isRoutedCurrent, lineKm, locate, move, newPlan, newStop, normalisePlan, PROFILES, PURPOSES,
   readValhalla, requests, ROLES, roleOf, applyRole, rowForSave, saveProblem, STOP_MINUTES, uuid, valhallaBody,
-} from "./plan.js";
+} from "./plan.js?v=20261219c";
 import {
   alongTrip, circle, eventColour, isActive, KINDS, SEVERITY_LABELS, stretchFeatures, stretchState, windowText, SMN_COLOURS, townsForReports, vialidadColour, VIALIDAD_LABELS,
-} from "./events.js";
+} from "./events.js?v=20261219c";
 import {
   bearingAt, clock, compass, DEFAULT_RANGE_KM, gaps, hhmm, insertIndex, longestGap, nearLine, ON_ROUTE_KM, pickHour, pointAt,
   coverageGaps, samples, tollPlazas, sky, suggestions, sunset, thin, windLevel, windSide,
-} from "./briefing.js";
-import { addDays, attachDatePicker, longDay, todayAR } from "./datepicker.js";
-import { areaFileName, areaGeoJSON, bboxFrom, bboxKm, coverageShare, inBbox, lineTouches, pointsIn, ringTouches } from "./area.js";
+} from "./briefing.js?v=20261219c";
+import { addDays, attachDatePicker, longDay, todayAR } from "./datepicker.js?v=20261219c";
+import { areaFileName, areaGeoJSON, bboxFrom, bboxKm, coverageShare, inBbox, lineTouches, pointsIn, ringTouches } from "./area.js?v=20261219c";
 
 const SUPABASE_URL = "https://zdvhtqefheyltnqmlpaq.supabase.co";
 // Publishable key: meant to be public; every table is protected by row-level security.
@@ -804,6 +804,17 @@ function setUpMap() {
     // A click on a toll, camera, news item or any other map feature opens its card, not a new stop.
     const hit = map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: CLICKABLE.filter((id) => map.getLayer(id)) });
     if (hit.length) return;
+    // A click on the planned route adds a stop there, in its place along the route (not at the end).
+    // "On the route" = within 14 screen pixels of the line at this zoom.
+    const routeLine = tripLine();
+    const spot = routeLine.length > 1 ? locate([e.lngLat.lng, e.lngLat.lat], routeLine) : null;
+    const kmPerPixel = (156543.03 * Math.cos((e.lngLat.lat * Math.PI) / 180)) / 2 ** map.getZoom() / 1000;
+    if (spot && spot.offKm <= 14 * kmPerPixel && state.trip.plan.stops.length >= 2) {
+      const { lat, lng } = e.lngLat;
+      const place = await reverse(lat, lng);
+      addStopAt(lat, lng, place?.name ?? null, "stop", place);
+      return;
+    }
     if (!document.querySelector('.tab[data-tab="plan"]').classList.contains("active")) return;
     const { lat, lng } = e.lngLat;
     addStop(lat, lng, await reverse(lat, lng));
@@ -812,9 +823,9 @@ function setUpMap() {
 
 let popupRef = null;
 /** Adds a point from the map (a station, hotel…) in the right place on the route, as a fuel stop, night or stop. */
-function addStopAt(lat, lon, name, role) {
+function addStopAt(lat, lon, name, role, place = {}) {
   const stops = state.trip.plan.stops;
-  const stop = newStop(lat, lon, name, {});
+  const stop = newStop(lat, lon, name, place ?? {});
   if (stops.length < 2) { stops.push(stop); changed(); return; }
   const line = tripLine();
   const kms = line.length > 1 ? stops.map((st) => locate([st.lon, st.lat], line)?.km ?? 0) : stops.map((_, i) => i);
