@@ -201,3 +201,44 @@ export function move(list, index, by) {
   [copy[index], copy[to]] = [copy[to], copy[index]];
   return copy;
 }
+
+// ---------- What each point is (one menu per stop) ----------
+
+/** The menu of a stop: what it is, mapped onto the plan's kind / purpose / overnight (what the phone reads). */
+export const ROLES = {
+  start: "Start", finish: "Finish", stop: "Stop", fuel: "Fuel stop", rest: "Rest", lunch: "Lunch", night: "Overnight",
+  via: "Via (road only)",
+};
+
+/** The role a stop has now. The first point is always the start and the last the finish. */
+export function roleOf(stops, i) {
+  if (i === 0) return "start";
+  if (i === stops.length - 1) return "finish";
+  const s = stops[i];
+  if (s.kind === "via") return "via";
+  if (s.overnight) return "night";
+  return s.purpose ?? "stop";
+}
+
+/**
+ * The stops with stop `i` given `role`. "start" and "finish" move it to the front or the end (the old start or
+ * finish becomes a plain stop); the others set kind, purpose and overnight. Returns a new list.
+ */
+export function applyRole(stops, i, role) {
+  const list = stops.map((s) => ({ ...s }));
+  const plain = (s) => Object.assign(s, { kind: "stop", overnight: false, purpose: null });
+  if (role === "start" || role === "finish") {
+    const [item] = list.splice(i, 1);
+    plain(item);
+    if (role === "start") list.unshift(item); else list.push(item);
+    for (let j = 1; j < list.length - 1; j++) if (list[j].kind === "via" && (j === 0 || j === list.length - 1)) plain(list[j]);
+    plain(list[0]); plain(list.at(-1));
+    list[0].overnight = false;
+    return list;
+  }
+  const s = list[i];
+  if (role === "via") Object.assign(s, { kind: "via", overnight: false, purpose: null, stopMinutes: null });
+  else if (role === "night") Object.assign(s, { kind: "stop", overnight: true, purpose: null });
+  else Object.assign(s, { kind: "stop", overnight: false, purpose: role === "stop" ? null : role });
+  return list;
+}

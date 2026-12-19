@@ -17,6 +17,8 @@ export const ROAD_MAX_AGE_HOURS = 72;
 export const EVENT_MARGIN_KM = 2;
 /** Vialidad: an end within this distance of the route counts as on it. */
 export const VIALIDAD_ON_ROUTE_KM = 15;
+/** A traced stretch is on the route when two of its ends and middle are this close to the line (km). */
+export const STRETCH_ON_ROUTE_KM = 0.15;
 /** Crime reports listed along a trip within this distance (they never count as road problems). */
 export const CRIME_NEAR_KM = 5;
 
@@ -33,6 +35,9 @@ export function eventColour(e) {
 /** In force: not ended, not expired, road events reported in the last 72 h; crime lasts until it expires. */
 export function isActive(e, now = new Date()) {
   if (e.status === "ended" || now >= new Date(e.expires_at)) return false;
+  // Events with times from the article last until their last window, however old the report.
+  const end = windowsEnd(e);
+  if (end !== null) return now.getTime() < end;
   return e.kind === "crime" || now - new Date(e.last_report_at) <= ROAD_MAX_AGE_HOURS * 3600_000;
 }
 
@@ -70,11 +75,23 @@ export function inRing(point, ring) {
  * road events whose area the line passes (radius + 2 km), Vialidad problems with both placed ends within 15 km,
  * SMN warnings the line enters, and crime reports within 5 km (listed apart, never road problems).
  */
-export function alongTrip(line, { events = [], stretches = [], warnings = [] }, now = new Date()) {
+export function alongTrip(line, { events = [], stretches = [], warnings = [] }, now = new Date(), decodeLine = null) {
   if (!line || line.length < 2) return { road: [], crime: [] };
   const road = [], crime = [];
   for (const e of events) {
     if (!isActive(e, now)) continue;
+    // Events with traced stretches count only where a stretch's line is on the route.
+    const traced = (e.details?.stretches ?? []).filter((s) => s.line && decodeLine);
+    if (traced.length) {
+      for (const s of traced) {
+        const pts = decodeLine(s.line);
+        const mid = pts[Math.floor(pts.length / 2)];
+        const spots = [pts[0], mid, pts.at(-1)].map((p) => locate(p, line));
+        const on = spots.filter((x) => x && x.offKm <= STRETCH_ON_ROUTE_KM);
+        if (on.length >= 2) road.push({ type: "stretch", item: { event: e, stretch: s }, km: Math.min(...on.map((x) => x.km)), offKm: 0 });
+      }
+      continue;
+    }
     const spot = locate([e.lon, e.lat], line);
     if (!spot) continue;
     if (e.kind === "crime") {
@@ -113,4 +130,64 @@ export function townsForReports(plan) {
     towns.push({ id: `web-${key}`.slice(0, 100), name: s.name.slice(0, 80), province: s.province.slice(0, 60), size: s.size ?? "t" });
   }
   return towns.slice(0, 10);
+}
+
+// ---------- Exact stretches (live_event.details, read from the article by live-events) ----------
+
+/** Where a stretch stands at `at`: active, upcoming, done, or always (no times given). Same rule as the server's. */
+export function stretchState(stretch, at = new Date()) {
+  const t = at.getTime();
+  const ws = (stretch.windows ?? []).slice().sort((a, b) => a.start.localeCompare(b.start));
+  if (!ws.length) return { state: "always", window: null };
+  for (const w of ws) {
+    const start = Date.parse(w.start), end = w.end ? Date.parse(w.end) : Infinity;
+    if (t >= start && t < end) return { state: "active", window: w };
+    if (t < start) return { state: "upcoming", window: w };
+  }
+  return { state: "done", window: ws.at(-1) };
+}
+
+/** When the event's last time window ends (ms), Infinity when one is open-ended, null without windows. */
+export function windowsEnd(e) {
+  let last = null;
+  for (const s of e.details?.stretches ?? []) for (const w of s.windows ?? []) {
+    const end = w.end ? Date.parse(w.end) : Infinity;
+    if (last === null || end > last) last = end;
+  }
+  return last;
+}
+
+export const STRETCH_COLOURS = { closed: "#E53935", partial: "#F5A623", detour: "#F5A623", idle: "#9aa3ad" };
+export const SEVERITY_LABELS = { closed: "Closed", partial: "Lanes closed", detour: "Detour" };
+
+/** Line features for every stretch with a line that isn't over, coloured by its state now. */
+export function stretchFeatures(events, now = new Date(), decode) {
+  const out = [];
+  for (const e of events) {
+    for (const [i, s] of (e.details?.stretches ?? []).entries()) {
+      if (!s.line) continue;
+      const { state } = stretchState(s, now);
+      if (state === "done") continue;
+      const live = state === "active" || state === "always";
+      out.push({
+        type: "Feature",
+        properties: { layer: "stretch", eventId: e.id, index: i, state, colour: live ? STRETCH_COLOURS[s.severity] ?? STRETCH_COLOURS.partial : STRETCH_COLOURS.idle },
+        geometry: { type: "LineString", coordinates: decode(s.line, 6) },
+      });
+    }
+  }
+  return out;
+}
+
+/** "Sat 19 22:00–Sun 20 08:00" in Argentina time. */
+export function windowText(w) {
+  if (!w) return "";
+  const fmt = (iso) => {
+    const d = new Date(Date.parse(iso) - 3 * 3_600_000);
+    return { day: `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getUTCDay()]} ${d.getUTCDate()}`, time: d.toISOString().slice(11, 16) };
+  };
+  const a = fmt(w.start);
+  if (!w.end) return `from ${a.day} ${a.time}`;
+  const b = fmt(w.end);
+  return a.day === b.day ? `${a.day} ${a.time}–${b.time}` : `${a.day} ${a.time}–${b.day} ${b.time}`;
 }

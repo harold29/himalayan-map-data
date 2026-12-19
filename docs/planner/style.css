@@ -168,6 +168,16 @@ input[type=number] { -moz-appearance: textfield; }
 #mapWrap { flex: 1; position: relative; min-width: 0; }
 #map { position: absolute; inset: 0; }
 .mapbtn { position: absolute; top: 12px; left: 12px; z-index: 5; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: 0 6px 18px #0008; }
+.mapbtn.second { left: 120px; }
+.mapbtn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+#mapWrap.selecting #map { cursor: crosshair; }
+.areabox { position: absolute; z-index: 4; border: 2px dashed var(--accent); background: #f5a62322; pointer-events: none; }
+.areacard { position: absolute; right: 12px; bottom: 36px; z-index: 6; width: 340px; max-height: calc(100% - 90px); overflow-y: auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r-lg); padding: 12px 14px; box-shadow: 0 18px 40px #000a; }
+.areacard .row2 { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.areacard .row2 span:last-child { color: var(--muted); text-align: right; }
+.areacard .actions { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-top: 10px; }
+.bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 4px; }
+.bar i { display: block; height: 100%; }
 .layers { position: absolute; top: 64px; left: 12px; z-index: 5; width: 300px; max-height: calc(100% - 80px); overflow-y: auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r-lg); padding: 10px 12px; box-shadow: 0 18px 40px #000a; }
 .lgroup { padding: 6px 0 8px; border-top: 1px solid var(--line); } .lgroup:first-child { border-top: 0; }
 .lhead { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 4px 0 6px; }
