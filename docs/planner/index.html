@@ -11,17 +11,17 @@
 <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
 </head>
 <body>
-<header>
-  <strong>Himalayan · Web planner</strong>
-  <span id="who" class="muted"></span>
-  <button id="signOut" class="small" hidden>Sign out</button>
+<header class="topbar">
+  <div class="brand"><span class="logo">H</span><strong>Himalayan</strong><span class="muted">Web planner</span></div>
+  <span id="who" class="muted small"></span>
+  <button id="signOut" class="ghost small" hidden>Sign out</button>
 </header>
 
 <section id="signIn" class="screen" hidden>
   <div class="card narrow">
     <h1>Sign in</h1>
     <p class="muted">Use the email you added on the phone in <b>Settings › Web planner</b>. You'll get a link by email; open it in this browser.</p>
-    <form id="signInForm">
+    <form id="signInForm" class="field-row">
       <input id="email" type="email" autocomplete="email" placeholder="you@example.com" required>
       <button class="primary" type="submit">Email me a link</button>
     </form>
@@ -31,71 +31,126 @@
 
 <section id="app" hidden>
   <aside id="panel">
-    <nav class="tabs">
+    <nav class="tabs" role="tablist">
       <button data-tab="trips" class="tab active">Trips</button>
       <button data-tab="plan" class="tab">Plan</button>
-      <button data-tab="events" class="tab">Events</button>
+      <button data-tab="events" class="tab">Road news</button>
     </nav>
 
     <div id="tab-trips" class="tabbody">
-      <button id="newTrip" class="primary">Plan a new trip</button>
+      <button id="newTrip" class="primary wide">＋ Plan a new trip</button>
       <div id="tripList"></div>
     </div>
 
     <div id="tab-plan" class="tabbody" hidden>
-      <div id="readOnly" class="card warn" hidden>You're riding this trip on the phone, so it can't be changed here until you stop riding it.</div>
-      <label>Name <input id="tripName" maxlength="120" placeholder="Ruta 40 north"></label>
-      <div class="row">
-        <label>Start day <input id="startDate" type="date"></label>
-        <label>Status
-          <select id="status"><option value="draft">Draft</option><option value="planned">Planned</option><option value="finished">Finished</option></select>
-        </label>
-      </div>
-      <div class="row">
-        <label>Road type <select id="profile"></select></label>
-      </div>
-      <div class="row checks">
-        <label><input type="checkbox" id="avoidTolls"> Avoid tolls</label>
-        <label><input type="checkbox" id="avoidHighways"> Avoid highways</label>
-        <label title="Applied on the phone, which has the camera list"><input type="checkbox" id="avoidCameras"> Avoid cameras</label>
-      </div>
-      <div class="search">
-        <input id="search" placeholder="Add a place: town, pass, border crossing…" autocomplete="off">
-        <div id="results"></div>
-      </div>
-      <p class="muted small">Or click the map to add a point. Drag a pin to move it.</p>
-      <div id="stops"></div>
-      <div id="dayList"></div>
-      <div id="summary" class="card"></div>
-      <p id="saveMessage" class="muted"></p>
-      <div class="row">
-        <button id="save" class="primary">Save trip</button>
-        <button id="townReports">Town reports</button>
-        <button id="deleteTrip" class="danger">Delete</button>
+      <div id="readOnly" class="notice warn" hidden>You're riding this trip on the phone, so it can't be changed here until you stop riding it.</div>
+
+      <section class="card form">
+        <div class="field">
+          <label class="flabel" for="tripName">Trip name</label>
+          <input id="tripName" maxlength="120" placeholder="Ruta 40 north">
+        </div>
+        <div class="grid2">
+          <div class="field picker">
+            <span class="flabel">Start day</span>
+            <button id="startDate" type="button" class="input datebtn"><span id="startDateText">Pick a day</span><span class="cal" aria-hidden="true"></span></button>
+          </div>
+          <div class="field">
+            <label class="flabel" for="depart">Leave at</label>
+            <select id="depart"></select>
+          </div>
+        </div>
+        <div class="field">
+          <span class="flabel">Road type</span>
+          <div id="profileSeg" class="seg seg4" role="radiogroup"></div>
+        </div>
+        <div class="field">
+          <span class="flabel">Avoid</span>
+          <div class="chips">
+            <label class="chip"><input type="checkbox" id="avoidTolls"> Tolls</label>
+            <label class="chip"><input type="checkbox" id="avoidHighways"> Highways</label>
+            <label class="chip" title="Applied on the phone, which has the camera list"><input type="checkbox" id="avoidCameras"> Cameras</label>
+          </div>
+        </div>
+        <div class="field">
+          <span class="flabel">Status</span>
+          <div id="statusSeg" class="seg seg3" role="radiogroup"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="ctitle">Route</div>
+        <div class="search">
+          <input id="search" placeholder="Add a place: town, pass, border crossing…" autocomplete="off">
+          <div id="results"></div>
+        </div>
+        <p class="muted small hint">Or click the map to add a point. Drag a pin to move it.</p>
+        <div id="stops"></div>
+        <div id="dayList"></div>
+      </section>
+
+      <section id="summary" class="card"></section>
+      <section id="briefing"></section>
+
+      <div class="savebar">
+        <p id="saveMessage" class="muted small"></p>
+        <div class="actions">
+          <button id="save" class="primary">Save trip</button>
+          <button id="townReports" class="secondary">Town reports</button>
+          <button id="deleteTrip" class="danger">Delete</button>
+        </div>
       </div>
       <div id="reports"></div>
     </div>
 
     <div id="tab-events" class="tabbody" hidden>
-      <div class="card">
-        <div class="label">On the map</div>
-        <label><input type="checkbox" data-layer="events" checked> Road news (closures, crashes, protests…)</label>
-        <label><input type="checkbox" data-layer="vialidad" checked> Vialidad road status</label>
-        <label><input type="checkbox" data-layer="smn" checked> SMN weather warnings</label>
-        <label><input type="checkbox" data-layer="crime"> Robberies reported in the news</label>
-        <label><input type="checkbox" data-layer="safety"> SNIC robbery rate by department</label>
-        <p id="eventsStatus" class="muted small"></p>
-      </div>
-      <div class="label">Along this trip</div>
+      <p id="eventsStatus" class="muted small"></p>
+      <p class="muted small">Turn map layers on and off with <b>Layers</b> on the map.</p>
+      <div class="ctitle">Along this trip</div>
       <div id="along" class="muted">Open a trip to see what's along it.</div>
     </div>
     <footer class="muted small">
       Map © <a href="https://openfreemap.org" target="_blank" rel="noreferrer">OpenFreeMap</a>, data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>.
       Route preview: <a href="https://valhalla1.openstreetmap.de" target="_blank" rel="noreferrer">FOSSGIS Valhalla</a>. Search: <a href="https://photon.komoot.io" target="_blank" rel="noreferrer">Photon</a>.
+      Weather: <a href="https://open-meteo.com" target="_blank" rel="noreferrer">Open-Meteo</a>, radar: <a href="https://www.rainviewer.com" target="_blank" rel="noreferrer">RainViewer</a>.
+      Cell sites: <a href="https://opencellid.org" target="_blank" rel="noreferrer">OpenCelliD</a> (CC BY-SA 4.0).
       Fuentes: Vialidad Nacional, Servicio Meteorológico Nacional, SNIC (Ministerio de Seguridad).
     </footer>
   </aside>
-  <main id="map"></main>
+  <main id="mapWrap">
+    <div id="map"></div>
+    <button id="layersButton" class="mapbtn" aria-expanded="false">◧ Layers</button>
+    <div id="layersPanel" class="layers" hidden>
+      <div class="lgroup">
+        <div class="lhead">Road conditions</div>
+        <label class="switch"><input type="checkbox" data-layer="events" checked><span class="sw"></span><i class="dot" style="--c:#F5A623"></i>Road news (closures, works, protests)</label>
+        <label class="switch"><input type="checkbox" data-layer="vialidad" checked><span class="sw"></span><i class="dot" style="--c:#E53935"></i>Vialidad road status</label>
+        <label class="switch"><input type="checkbox" data-layer="smn" checked><span class="sw"></span><i class="dot" style="--c:#FDD835"></i>SMN weather warnings</label>
+        <label class="switch"><input type="checkbox" data-layer="radar"><span class="sw"></span><i class="dot" style="--c:#4A90E2"></i>Rain radar (last hour)</label>
+        <label class="switch"><input type="checkbox" data-layer="weather" checked><span class="sw"></span><i class="dot" style="--c:#cfd6dd"></i>Weather and wind on the route</label>
+      </div>
+      <div class="lgroup">
+        <div class="lhead">On the road</div>
+        <label class="switch"><input type="checkbox" data-layer="tolls" checked><span class="sw"></span><i class="dot" style="--c:#F5A623"></i>Tolls</label>
+        <label class="switch"><input type="checkbox" data-layer="cameras" checked><span class="sw"></span><i class="dot" style="--c:#E53935"></i>Speed cameras</label>
+        <label class="switch"><input type="checkbox" data-layer="fuel"><span class="sw"></span><i class="dot" style="--c:#5fd08a"></i>Fuel stations</label>
+        <label class="switch"><input type="checkbox" data-layer="lodging"><span class="sw"></span><i class="dot" style="--c:#8e7cc3"></i>Hotels and campsites</label>
+        <label class="switch"><input type="checkbox" data-layer="mechanics"><span class="sw"></span><i class="dot" style="--c:#7fa7c9"></i>Mechanics</label>
+      </div>
+      <div class="lgroup">
+        <div class="lhead">Cell coverage <span class="muted small">(estimated from cell sites)</span></div>
+        <label class="switch"><input type="checkbox" data-layer="covP"><span class="sw"></span><i class="dot" style="--c:#00B5E2"></i>Personal</label>
+        <label class="switch"><input type="checkbox" data-layer="covM"><span class="sw"></span><i class="dot" style="--c:#5BC236"></i>Movistar</label>
+        <label class="switch"><input type="checkbox" data-layer="covC"><span class="sw"></span><i class="dot" style="--c:#E5332A"></i>Claro</label>
+        <p id="coverageNote" class="muted small"></p>
+      </div>
+      <div class="lgroup">
+        <div class="lhead">Safety</div>
+        <label class="switch"><input type="checkbox" data-layer="crime"><span class="sw"></span><i class="dot" style="--c:#9B59B6"></i>Robberies in the news</label>
+        <label class="switch"><input type="checkbox" data-layer="safety"><span class="sw"></span><i class="dot" style="--c:#B39DDB"></i>SNIC robbery rate by department</label>
+      </div>
+    </div>
+  </main>
 </section>
 <script type="module" src="app.js"></script>
 </body>

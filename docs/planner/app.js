@@ -3,12 +3,17 @@
 // Text from news, Vialidad and SMN is shown with textContent only (never as HTML).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 import {
-  days, decodePolyline, hoursMinutes, isRoutedCurrent, lineKm, move, newPlan, newStop, normalisePlan, PROFILES, PURPOSES,
+  days, decodePolyline, hoursMinutes, isRoutedCurrent, lineKm, locate, move, newPlan, newStop, normalisePlan, PROFILES, PURPOSES,
   readValhalla, requests, rowForSave, saveProblem, STOP_MINUTES, uuid, valhallaBody,
 } from "./plan.js";
 import {
   alongTrip, circle, eventColour, isActive, KINDS, SMN_COLOURS, townsForReports, vialidadColour, VIALIDAD_LABELS,
 } from "./events.js";
+import {
+  bearingAt, clock, compass, DEFAULT_RANGE_KM, gaps, hhmm, insertIndex, longestGap, nearLine, ON_ROUTE_KM, pickHour, pointAt,
+  coverageGaps, samples, sky, suggestions, sunset, thin, windLevel, windSide,
+} from "./briefing.js";
+import { addDays, attachDatePicker, longDay, todayAR } from "./datepicker.js";
 
 const SUPABASE_URL = "https://zdvhtqefheyltnqmlpaq.supabase.co";
 // Publishable key: meant to be public; every table is protected by row-level security.
@@ -16,6 +21,8 @@ const SUPABASE_KEY = "sb_publishable_z3Rx5nAlNetOcv0DRAgYxQ_DUPGv2cd";
 const VALHALLA = "https://valhalla1.openstreetmap.de/route";
 const PHOTON = "https://photon.komoot.io";
 const STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const OPEN_METEO = "https://api.open-meteo.com/v1/forecast";
+const RAINVIEWER = "https://api.rainviewer.com/public/weather-maps.json";
 const AR_BBOX = "-73.6,-55.1,-53.6,-21.7";
 const EVENT_QUERY = "id,kind,route,place,province,lat,lon,radius_km,status,confidence,summary,sources,last_report_at,expires_at";
 
@@ -32,7 +39,12 @@ const state = {
   trip: null,       // { id, name, startDate, status, plan, previousRev, row }
   preview: null,    // { legs: [{day, line, km, seconds, routed}], error }
   data: { events: [], stretches: [], warnings: [] },
-  layers: { events: true, vialidad: true, smn: true, crime: false, safety: false },
+  layers: {
+    events: true, vialidad: true, smn: true, radar: false, weather: true, tolls: true, cameras: true, fuel: false,
+    lodging: false, mechanics: false, covP: false, covM: false, covC: false, crime: false, safety: false,
+  },
+  files: {},        // static GeoJSON layers by name, once loaded
+  weather: null,    // { key, points: [{ km, lon, lat, at, hour }] }
   markers: [],
   dirty: false,
 };
@@ -102,13 +114,25 @@ async function loadTrips() {
     const badge = row.status === "active" ? el("span", { className: "badge ok", textContent: "riding" })
       : isRoutedCurrent(row) ? el("span", { className: "badge ok", textContent: "routed on phone ✓" })
         : el("span", { className: "badge wait", textContent: "waiting for the phone" });
+    const plan = normalisePlan(row.plan);
+    const stopCount = plan.stops.filter((s) => s.kind === "stop").length;
+    const nights = plan.stops.filter((s, i) => s.overnight && i > 0 && i < plan.stops.length - 1).length;
+    const facts = [
+      row.start_date ? longDay(row.start_date) : "No date", km ? `${Math.round(km)} km` : null,
+      row.routed?.ridingSeconds ? `${hoursMinutes(row.routed.ridingSeconds)} riding` : null,
+      `${stopCount} stops`, nights ? `${nights + 1} days` : "1 day",
+      row.routed?.fuelGaps?.length ? "fuel gap!" : null,
+    ].filter(Boolean);
     const card = el("div", { className: "card trip" },
       el("div", { className: "name", textContent: row.name }, badge),
-      el("div", { className: "muted small", textContent: [row.start_date ?? "no date", row.status, km ? `${Math.round(km)} km` : null, row.plan_updated_by === "web" ? "saved on the web" : "from the phone"].filter(Boolean).join(" · ") }));
+      el("div", { className: "facts" }, ...facts.map((f) => el("span", { className: `badge${f === "fuel gap!" ? " bad" : ""}`, textContent: f }))),
+      el("div", { className: "muted small", textContent: `${STATUS_LABELS[row.status] ?? row.status} · ${row.plan_updated_by === "web" ? "saved on the web" : "from the phone"}` }));
     card.addEventListener("click", () => openTrip(row));
     list.append(card);
   }
 }
+
+const STATUS_LABELS = { draft: "Draft", planned: "Planned", active: "Riding now", finished: "Finished" };
 
 $("newTrip").addEventListener("click", () => {
   if (!confirmLeave()) return;
@@ -137,7 +161,33 @@ window.addEventListener("beforeunload", (e) => { if (state.dirty) e.preventDefau
 
 const readOnly = () => state.trip?.status === "active";
 
-for (const [key, value] of Object.entries(PROFILES)) $("profile").append(el("option", { value: key, textContent: value.label }));
+function segmented(container, options, onPick) {
+  container.replaceChildren();
+  for (const [value, label] of options) {
+    const b = el("button", { type: "button", textContent: label });
+    b.dataset.value = value;
+    b.setAttribute("role", "radio");
+    b.addEventListener("click", () => onPick(value));
+    container.append(b);
+  }
+}
+const setSegment = (container, value, disabled) => {
+  for (const b of container.children) { b.setAttribute("aria-checked", String(b.dataset.value === value)); b.disabled = disabled; }
+};
+segmented($("profileSeg"), Object.entries(PROFILES).map(([k, v]) => [k, v.label]), (v) => { state.trip.plan.profile = v; changed(); });
+segmented($("statusSeg"), [["draft", "Draft"], ["planned", "Planned"], ["finished", "Finished"]], (v) => { state.trip.status = v; state.dirty = true; renderPlan(); });
+for (let m = 4 * 60; m <= 14 * 60; m += 30) {
+  const t = `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  $("depart").append(el("option", { value: t, textContent: t }));
+}
+// Leave-at time and fuel range stay in this browser (the phone has its own); the plan JSON doesn't carry them.
+const departFor = (id) => localStorage.getItem(`depart:${id}`) ?? "08:00";
+const rangeKm = () => Number(localStorage.getItem("rangeKm")) || DEFAULT_RANGE_KM;
+$("depart").addEventListener("change", (e) => { localStorage.setItem(`depart:${state.trip.id}`, e.target.value); renderBriefing(); });
+attachDatePicker($("startDate"), {
+  get: () => state.trip?.startDate ?? "",
+  set: (day) => { state.trip.startDate = day; state.dirty = true; renderPlan(); },
+});
 
 function changed() {
   state.dirty = true;
@@ -146,9 +196,6 @@ function changed() {
 }
 
 $("tripName").addEventListener("input", (e) => { state.trip.name = e.target.value; state.dirty = true; });
-$("startDate").addEventListener("change", (e) => { state.trip.startDate = e.target.value; state.dirty = true; });
-$("status").addEventListener("change", (e) => { state.trip.status = e.target.value; state.dirty = true; });
-$("profile").addEventListener("change", (e) => { state.trip.plan.profile = e.target.value; changed(); });
 for (const [id, key] of [["avoidTolls", "tolls"], ["avoidHighways", "highways"], ["avoidCameras", "cameras"]]) {
   $(id).addEventListener("change", (e) => { state.trip.plan.avoid[key] = e.target.checked; changed(); });
 }
@@ -159,13 +206,15 @@ function renderPlan() {
   const ro = readOnly();
   $("readOnly").hidden = !ro;
   $("tripName").value = t.name;
-  $("startDate").value = t.startDate;
-  $("status").value = t.status === "active" ? "planned" : t.status;
-  $("profile").value = t.plan.profile;
+  $("startDateText").textContent = t.startDate ? longDay(t.startDate) : "Pick a day";
+  $("startDate").classList.toggle("empty", !t.startDate);
+  $("depart").value = departFor(t.id);
+  setSegment($("statusSeg"), t.status === "active" ? "planned" : t.status, ro);
+  setSegment($("profileSeg"), t.plan.profile, ro);
   $("avoidTolls").checked = t.plan.avoid.tolls;
   $("avoidHighways").checked = t.plan.avoid.highways;
   $("avoidCameras").checked = t.plan.avoid.cameras;
-  for (const id of ["tripName", "startDate", "status", "profile", "avoidTolls", "avoidHighways", "avoidCameras", "search", "save", "deleteTrip"]) $(id).disabled = ro;
+  for (const id of ["tripName", "startDate", "depart", "avoidTolls", "avoidHighways", "avoidCameras", "search", "save", "deleteTrip"]) $(id).disabled = ro;
   $("deleteTrip").hidden = !t.row;
 
   const stops = $("stops");
@@ -176,7 +225,7 @@ function renderPlan() {
   dayList.replaceChildren();
   const ds = days(t.plan);
   if (ds.length > 1) {
-    dayList.append(el("div", { className: "label", textContent: "Road type per day" }));
+    dayList.append(el("div", { className: "ctitle", textContent: "Road type per day" }));
     ds.forEach((d, i) => {
       const select = el("select", { disabled: ro });
       select.append(el("option", { value: "", textContent: `Same as the trip (${PROFILES[t.plan.profile].label})` }));
@@ -186,21 +235,22 @@ function renderPlan() {
         if (select.value) t.plan.dayProfiles[String(i)] = select.value; else delete t.plan.dayProfiles[String(i)];
         changed();
       });
-      dayList.append(el("label", { textContent: `Day ${i + 1}: ${d[0].name ?? "start"} → ${d.at(-1).name ?? "end"} ` }, select));
+      dayList.append(el("div", { className: "field" }, el("span", { className: "flabel", textContent: `Day ${i + 1}: ${d[0].name ?? "start"} → ${d.at(-1).name ?? "end"}` }), select));
     });
   }
   renderSummary();
   renderMarkers();
   renderAlong();
+  renderBriefing();
 }
 
 function stopRow(s, i, ro) {
   const t = state.trip;
   const last = t.plan.stops.length - 1;
   const set = (fn) => { fn(); changed(); };
-  const name = el("input", { value: s.name ?? "", placeholder: `Point ${i + 1}`, disabled: ro });
+  const name = el("input", { className: "sname", value: s.name ?? "", placeholder: `Point ${i + 1}`, disabled: ro });
   name.addEventListener("change", () => set(() => { s.name = name.value.trim() || null; }));
-  const buttons = el("div", {},
+  const buttons = el("div", { className: "tools" },
     button("↑", "Move up", i === 0 || ro, () => set(() => { t.plan.stops = move(t.plan.stops, i, -1); })),
     button("↓", "Move down", i === last || ro, () => set(() => { t.plan.stops = move(t.plan.stops, i, 1); })),
     button("✕", "Remove", ro, () => set(() => { t.plan.stops.splice(i, 1); })));
@@ -212,7 +262,7 @@ function stopRow(s, i, ro) {
   if (s.kind === "stop" && i > 0) {
     const night = el("input", { type: "checkbox", checked: s.overnight, disabled: ro || i === last });
     night.addEventListener("change", () => set(() => { s.overnight = night.checked; }));
-    opts.append(el("label", {}, night, " Night"));
+    opts.append(el("label", {}, night, "Night here"));
     if (!s.overnight && i < last) {
       const purpose = el("select", { disabled: ro });
       for (const [key, label] of Object.entries(PURPOSES)) purpose.append(el("option", { value: key, textContent: label }));
@@ -220,10 +270,10 @@ function stopRow(s, i, ro) {
       purpose.addEventListener("change", () => set(() => { s.purpose = purpose.value || null; }));
       const minutes = el("input", { type: "number", min: 0, max: 720, step: 5, disabled: ro, value: s.stopMinutes ?? "", placeholder: String(STOP_MINUTES[s.purpose] ?? 20) });
       minutes.addEventListener("change", () => set(() => { s.stopMinutes = minutes.value === "" ? null : Math.max(0, Math.min(720, +minutes.value)); }));
-      opts.append(purpose, minutes, "min");
+      opts.append(purpose, minutes, el("span", { className: "muted", textContent: "min" }));
     }
   }
-  return el("div", { className: `stop ${s.kind}` }, el("div", { className: "num", textContent: s.kind === "via" ? "·" : String(stopNumber(i)) }), name, buttons, opts);
+  return el("div", { className: `stop ${s.kind}${s.overnight ? " night" : ""}` }, el("div", { className: "num", textContent: s.kind === "via" ? "·" : String(stopNumber(i)) }), name, buttons, opts);
 }
 
 function stopNumber(index) {
@@ -242,31 +292,35 @@ function renderSummary() {
   const t = state.trip, p = state.preview;
   const row = t.row;
   const current = !state.dirty && row && isRoutedCurrent(row);
+  const kpi = (v, k) => el("div", { className: "kpi" }, el("div", { className: "v", textContent: v }), el("div", { className: "k", textContent: k }));
+  const nights = t.plan.stops.filter((s, i) => s.overnight && i > 0 && i < t.plan.stops.length - 1).length;
   if (current) {
     const r = row.routed;
-    box.append(el("div", { className: "label", textContent: "As the phone routes it" }),
-      el("div", { textContent: `${Math.round(r.km)} km${r.ridingSeconds ? ` · riding ${hoursMinutes(r.ridingSeconds)}` : ""}${r.source === "appleMaps" ? " · Apple Maps (no routing data on the phone)" : ""}` }));
+    box.append(el("div", { className: "ctitle", textContent: "As the phone routes it" }),
+      el("div", { className: "kpis" }, kpi(`${Math.round(r.km)} km`, "distance"), kpi(r.ridingSeconds ? hoursMinutes(r.ridingSeconds) : "—", "riding"), kpi(String(nights + 1), nights ? "days" : "day")));
+    if (r.source === "appleMaps") box.append(el("div", { className: "muted small", textContent: "Apple Maps route (no routing data on the phone)." }));
     if (r.fuelGaps?.length) {
-      box.append(el("div", { className: "label", textContent: "Fuel gaps" }));
-      for (const g of r.fuelGaps) box.append(el("div", { className: "warn", textContent: `km ${Math.round(g.fromKm)}–${Math.round(g.toKm)}: ${Math.round(g.toKm - g.fromKm)} km without fuel (range ${Math.round(g.rangeKm)} km) ${g.fromName ? `after ${g.fromName}` : "from the start"}` }));
+      for (const g of r.fuelGaps) box.append(el("div", { className: "bad-line", textContent: `Fuel gap km ${Math.round(g.fromKm)}–${Math.round(g.toKm)}: ${Math.round(g.toKm - g.fromKm)} km without fuel (range ${Math.round(g.rangeKm)} km) ${g.fromName ? `after ${g.fromName}` : "from the start"}` }));
     } else if (r.fuelStations != null) {
-      box.append(el("div", { className: "muted", textContent: `Fuel OK: ${r.fuelStations} stations, longest stretch ${Math.round(r.longestStretchKm ?? 0)} km.` }));
+      box.append(el("div", { className: "ok-line small", textContent: `Fuel OK on the phone's check: ${r.fuelStations} stations, longest stretch ${Math.round(r.longestStretchKm ?? 0)} km.` }));
     }
   } else if (row && !state.dirty) {
-    box.append(el("div", { className: "muted", textContent: "Waiting for the phone to route this version (open the app with signal)." }));
+    box.append(el("div", { className: "muted small", textContent: "Waiting for the phone to route this version (open the app with signal)." }));
   }
-  if (p?.legs?.length) {
-    const label = p.legs.every((l) => l.routed) ? "Preview (FOSSGIS Valhalla)" : "Not routed: straight lines, distances too short";
-    box.append(el("div", { className: "label", textContent: label }));
-    let totalKm = 0, totalSeconds = 0;
-    for (const leg of p.legs) {
-      totalKm += leg.km; totalSeconds += leg.seconds ?? 0;
-      box.append(el("div", { textContent: `Day ${leg.day + 1}: ${Math.round(leg.km)} km${leg.seconds ? ` · ${hoursMinutes(leg.seconds)} riding` : ""}` }));
+  if (!current && p?.legs?.length) {
+    const routed = p.legs.every((l) => l.routed);
+    const totalKm = p.legs.reduce((a, l) => a + l.km, 0), totalSeconds = p.legs.reduce((a, l) => a + (l.seconds ?? 0), 0);
+    box.append(el("div", { className: "ctitle" }, routed ? "Route preview" : "Not routed: straight lines", el("span", { className: "right muted small", textContent: routed ? "FOSSGIS Valhalla" : "" })),
+      el("div", { className: "kpis" }, kpi(`${Math.round(totalKm)} km`, "distance"), kpi(totalSeconds ? hoursMinutes(totalSeconds) : "—", "riding"), kpi(String(p.legs.length), p.legs.length > 1 ? "days" : "day")));
+    if (p.legs.length > 1) {
+      for (const leg of p.legs) {
+        const d = t.startDate ? longDay(addDays(t.startDate, leg.day)) : `Day ${leg.day + 1}`;
+        box.append(el("div", { className: "dayline" }, el("span", { textContent: d }), el("span", { className: "muted", textContent: `${Math.round(leg.km)} km${leg.seconds ? ` · ${hoursMinutes(leg.seconds)}` : ""}` })));
+      }
     }
-    if (p.legs.length > 1) box.append(el("div", { className: "muted", textContent: `Total ${Math.round(totalKm)} km${totalSeconds ? ` · ${hoursMinutes(totalSeconds)} riding` : ""}` }));
   }
   if (p?.error) box.append(el("div", { className: "muted small", textContent: p.error }));
-  if (!box.childElementCount) box.append(el("div", { className: "muted", textContent: "Add at least two stops to see the route." }));
+  if (!box.childElementCount) box.append(el("div", { className: "muted", textContent: "Add at least two stops to see the route, the weather on it and suggested stops." }));
 }
 
 // ---------- Search and map clicks ----------
@@ -363,6 +417,7 @@ async function preview() {
   renderSummary();
   drawRoutes();
   renderAlong();
+  renderBriefing();
 }
 
 // ---------- Saving ----------
@@ -428,6 +483,239 @@ $("townReports").addEventListener("click", async () => {
   }
 });
 
+// ---------- Briefing: what's on the road, weather and wind, tolls, cameras, fuel, coverage, suggested stops ----------
+
+const OPERATORS = { p: "Personal", m: "Movistar", c: "Claro" };
+const SUGGESTION = {
+  fuel: { icon: "⛽", title: (s) => `Fuel at ${s.name ?? `km ${Math.round(s.km)}`}`, why: () => "Fill up before the range runs low (80% of your range used since the last fill)." },
+  fuelGap: { icon: "⚠️", title: (s) => `No fuel from km ${Math.round(s.km)} to ${Math.round(s.toKm)}`, why: () => "Longer than your range: carry extra fuel or change the route." },
+  rest: { icon: "☕", title: (s) => `Rest${s.name ? ` at ${s.name}` : ` near km ${Math.round(s.km)}`}`, why: () => "Two hours of riding since the last stop." },
+  lunch: { icon: "🍽", title: (s) => `Lunch${s.name ? ` in ${s.name}` : ` near km ${Math.round(s.km)}`}`, why: (s, at) => `You pass here around ${hhmm(at(s.km))}.` },
+  dark: { icon: "🌙", title: (s) => `Stop before dark${s.name ? `: ${s.name}` : ""}`, why: (s) => `You'd arrive at ${hhmm(s.arrive)}; sunset is ${hhmm(s.sunset)}. Ride in daylight or end the day here.` },
+  signal: { icon: "📶", title: (s) => `Check in${s.name ? ` at ${s.name}` : ` at km ${Math.round(s.km)}`}`, why: (s) => `About ${Math.round(s.gapKm)} km without Personal signal after this.` },
+};
+const PURPOSE_FOR = { fuel: "fuel", rest: "rest", lunch: "lunch", signal: "rest" };
+
+function tripLegs(totalKm) {
+  const legs = state.preview?.legs?.filter((l) => l.km > 0) ?? [];
+  if (legs.length && !phoneLine()) return legs.map((l) => ({ km: l.km, seconds: l.seconds ?? l.km * 60 }));
+  const r = state.trip?.row?.routed;
+  if (legs.length) {   // the phone's line with the preview's split into days, scaled to the phone's km
+    const sum = legs.reduce((a, l) => a + l.km, 0);
+    return legs.map((l) => ({ km: (l.km / sum) * totalKm, seconds: l.seconds ?? l.km * 60 }));
+  }
+  return [{ km: totalKm, seconds: r?.ridingSeconds ?? totalKm * 60 }];
+}
+
+const filePromises = {};
+/** Static GeoJSON layers published next to the page (himalayan-map-data, weekly); null when missing. */
+async function ensureFiles(names) {
+  const loaded = await Promise.all(names.map((name) => {
+    filePromises[name] ??= fetch(`${name}.geojson`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      .then((data) => { state.files[name] = data; return data; });
+    return filePromises[name];
+  }));
+  return Object.fromEntries(names.map((n, i) => [n, loaded[i]]));
+}
+
+let briefingRun = 0, briefingTimer;
+function renderBriefing() {
+  clearTimeout(briefingTimer);
+  briefingTimer = setTimeout(buildBriefing, 150);
+}
+
+async function buildBriefing() {
+  const run = ++briefingRun;
+  const box = $("briefing");
+  const t = state.trip;
+  const full = tripLine();
+  if (!t || full.length < 2) { box.replaceChildren(); clearWeatherMarkers(); return; }
+  const fine = thin(full, 0.3), coarse = thin(full, 1.5);
+  const totalKm = lineKm(fine);
+  const legs = tripLegs(totalKm);
+  const at = clock(legs, t.startDate, departFor(t.id));
+  const files = await ensureFiles(["tolls", "cameras", "fuel", "towns", "coverage"]);
+  if (run !== briefingRun) return;
+  const feats = (name) => files[name]?.features ?? [];
+  const when = (km) => { const d = at(km); return d ? hhmm(d) : `km ${Math.round(km)}`; };
+  const stopKms = t.plan.stops.map((st) => locate([st.lon, st.lat], coarse)?.km ?? 0);
+  const towns = nearLine(feats("towns"), coarse, ON_ROUTE_KM.town).map((x) => ({ km: x.km, name: x.f.properties.n, lon: x.f.geometry.coordinates[0], lat: x.f.geometry.coordinates[1] }));
+  const fuel = nearLine(feats("fuel"), coarse, ON_ROUTE_KM.fuel).map((x) => ({ km: x.km, name: [x.f.properties.b, x.f.properties.n].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" ") || "Fuel station", lon: x.f.geometry.coordinates[0], lat: x.f.geometry.coordinates[1] }));
+  const townAt = (km) => towns.reduce((best, tw) => (Math.abs(tw.km - km) < 25 && (!best || Math.abs(tw.km - km) < Math.abs(best.km - km)) ? tw : best), null);
+  const cards = [];
+
+  // On the road (events, Vialidad, SMN).
+  const { road } = alongTrip(full, state.data);
+  const roadCard = card("On the road", road.length ? `${road.length} reported` : "");
+  if (!road.length) roadCard.append(line("ok-line", "Nothing reported along the route right now (road news, Vialidad, SMN)."));
+  for (const r of road.slice(0, 10)) {
+    const i = r.item;
+    const title = r.type === "event" ? `${KINDS[i.kind] ?? i.kind}${i.route ? ` · ${i.route}` : ""}${i.place ? ` · ${i.place}` : ""}`
+      : r.type === "vialidad" ? `Vialidad RN ${i.route}: ${VIALIDAD_LABELS[i.status] ?? i.statusText}` : i.headline;
+    const detail = r.type === "event" ? i.summary : r.type === "vialidad" ? i.stretch : i.areaText;
+    roadCard.append(briefRow(when(r.km), title, detail, r.type === "vialidad" && i.status === "closed" ? "bad" : "warn"));
+  }
+  cards.push(roadCard);
+
+  // Weather and wind at the time you pass.
+  const wxCard = card("Weather and wind", "Open-Meteo");
+  const today = todayAR();
+  const inForecast = t.startDate && t.startDate >= today && t.startDate <= addDays(today, 15);
+  if (!t.startDate) wxCard.append(line("muted small", "Pick a start day to see the forecast for when you pass each place."));
+  else if (!inForecast) { wxCard.append(line("muted small", t.startDate < today ? "This trip's day has passed." : "The forecast reaches 16 days ahead; it shows up here closer to the trip.")); clearWeatherMarkers(); }
+  else {
+    const every = Math.max(30, Math.ceil(totalKm / 18 / 10) * 10);
+    const points = samples(coarse, every).map((p) => ({ ...p, at: at(p.km) }));
+    const hourly = await weatherFor(points);
+    if (run !== briefingRun) return;
+    if (!hourly) wxCard.append(line("muted small", "The forecast didn't answer; try again in a minute."));
+    else {
+      const rows = points.map((p, k) => ({ ...p, h: pickHour(hourly[k], p.at), bearing: bearingAt(coarse, p.km) })).filter((p) => p.h);
+      const worst = rows.reduce((a, b) => ((b.h.gust ?? 0) > (a?.h.gust ?? -1) ? b : a), null);
+      const wet = rows.filter((p) => (p.h.rain ?? 0) >= 50);
+      if (worst) {
+        const lvl = windLevel(worst.h.gust ?? 0);
+        wxCard.append(line(lvl === "severe" ? "bad-line" : lvl === "strong" ? "warn-line" : "ok-line",
+          `Strongest gusts ${Math.round(worst.h.gust)} km/h from the ${compass(worst.h.from)} (${windSide(worst.bearing, worst.h.from)}) around ${townAt(worst.km)?.name ?? `km ${Math.round(worst.km)}`} at ${hhmm(worst.at)}.`));
+      }
+      wxCard.append(line(wet.length ? "warn-line" : "ok-line", wet.length ? `Rain likely (50% or more) from ${hhmm(wet[0].at)}${wet.length > 1 ? ` to ${hhmm(wet.at(-1).at)}` : ""} near ${townAt(wet[0].km)?.name ?? `km ${Math.round(wet[0].km)}`}.` : "No rain likely on the way."));
+      for (const p of rows) {
+        const lvl = windLevel(p.h.gust ?? 0);
+        const arrow = el("span", { className: "wind", textContent: "↑" });
+        arrow.style.transform = `rotate(${(p.h.from + 180) % 360}deg)`;
+        const wx = el("div", { className: "wx" },
+          el("span", { className: "t", textContent: `${Math.round(p.h.temp)}°` }), el("span", { textContent: sky(p.h.code) }),
+          el("span", { textContent: `rain ${p.h.rain ?? 0}%` }),
+          el("span", {}, arrow, ` ${Math.round(p.h.wind)}, gusts ${Math.round(p.h.gust)} km/h ${windSide(p.bearing, p.h.from)}`));
+        wxCard.append(el("div", { className: `brow${lvl === "severe" ? " bad" : lvl === "strong" ? " warn" : ""}` },
+          el("div", { className: "when", textContent: hhmm(p.at) }),
+          el("div", { className: "what" }, el("b", { textContent: townAt(p.km)?.name ?? `km ${Math.round(p.km)}` }), wx)));
+      }
+      drawWeatherMarkers(rows);
+    }
+  }
+  cards.push(wxCard);
+
+  // Daylight.
+  if (at(0)) {
+    const dayCard = card("Daylight");
+    let start = 0;
+    legs.forEach((leg, d) => {
+      const endKm = start + leg.km;
+      const [lon, lat] = pointAt(coarse, endKm);
+      const set = sunset(addDays(t.startDate, d), lat, lon);
+      const arrive = at(endKm);
+      const late = set && arrive > new Date(set.getTime() - 30 * 60_000);
+      dayCard.append(briefRow(legs.length > 1 ? `Day ${d + 1}` : "Arrive", `${hhmm(at(start))} → ${hhmm(arrive)} riding, sunset ${hhmm(set)}`,
+        late ? "Arrives within 30 min of sunset or after dark. Leave earlier or stop sooner." : "Arrives in daylight (stop times not counted).", late ? "warn" : ""));
+      start = endKm;
+    });
+    cards.push(dayCard);
+  }
+
+  // Tolls and cameras.
+  const tolls = nearLine(feats("tolls"), fine, ON_ROUTE_KM.toll);
+  const cams = nearLine(feats("cameras"), fine, ON_ROUTE_KM.camera);
+  const tcCard = card("Tolls and cameras", files.tolls ? "" : "layer not available");
+  tcCard.append(line(tolls.length ? "" : "ok-line", tolls.length ? `${tolls.length} toll${tolls.length > 1 ? "s" : ""} on the route${t.plan.avoid.tolls ? " (avoid tolls is on, but the route still passes these)" : ""}.` : "No tolls on the route."));
+  for (const x of tolls.slice(0, 8)) tcCard.append(briefRow(when(x.km), x.f.properties.n || "Toll", x.f.properties.op ?? "", ""));
+  const kinds = {};
+  for (const x of cams) kinds[x.f.properties.k ?? "speed"] = (kinds[x.f.properties.k ?? "speed"] ?? 0) + 1;
+  tcCard.append(line(cams.length ? "warn-line" : "ok-line", cams.length ? `${cams.length} camera${cams.length > 1 ? "s" : ""} on the route (${Object.entries(kinds).map(([k, v]) => `${v} ${k.replace("_", " ")}`).join(", ")}). The phone warns before each.` : "No cameras mapped on the route."));
+  cards.push(tcCard);
+
+  // Fuel.
+  const range = rangeKm();
+  const fuelCard = card("Fuel");
+  const rangeInput = el("input", { type: "number", min: 100, max: 800, step: 10, value: range, className: "rangeInput" });
+  rangeInput.addEventListener("change", () => { localStorage.setItem("rangeKm", String(Math.max(100, Math.min(800, +rangeInput.value || DEFAULT_RANGE_KM)))); renderBriefing(); });
+  fuelCard.querySelector(".ctitle").append(el("span", { className: "right muted small" }, "Range ", rangeInput, " km"));
+  const gap = longestGap(fuel.map((f) => f.km), totalKm);
+  fuelCard.append(line(gap.km > range ? "bad-line" : gap.km > range * 0.8 ? "warn-line" : "ok-line",
+    `${fuel.length} stations within ${ON_ROUTE_KM.fuel} km of the route. Longest stretch without fuel: ${Math.round(gap.km)} km (km ${Math.round(gap.fromKm)}–${Math.round(gap.toKm)}).`));
+  cards.push(fuelCard);
+
+  // Cell coverage.
+  const covCard = card("Cell coverage", "estimate");
+  const sites = feats("coverage");
+  const covGaps = {};
+  if (!files.coverage) covCard.append(line("muted small", "The coverage map is built weekly from OpenCelliD; it isn't published yet."));
+  else {
+    for (const [o, name] of Object.entries(OPERATORS)) {
+      const g = coverageGaps(sites.filter((f) => f.properties.o === o), coarse, totalKm);
+      covGaps[o] = g;
+      const total = g.reduce((a, x) => a + x.km, 0);
+      covCard.append(briefRow(name, g.length ? `${Math.round(total)} km without signal in ${g.length} stretch${g.length > 1 ? "es" : ""}` : "Signal all the way",
+        g.slice(0, 3).map((x) => `km ${Math.round(x.fromKm)}–${Math.round(x.toKm)}${townAt(x.fromKm) ? ` (after ${townAt(x.fromKm).name})` : ""}`).join(", "), g.some((x) => x.km > 50) ? "warn" : ""));
+    }
+  }
+  cards.push(covCard);
+
+  // Suggested stops.
+  const dayEnds = [];
+  let s0 = 0;
+  for (const [d, leg] of legs.entries()) { const [lon, lat] = pointAt(coarse, s0 + leg.km); dayEnds.push({ sunset: t.startDate ? sunset(addDays(t.startDate, d), lat, lon) : null }); s0 += leg.km; }
+  const list = suggestions({ totalKm, legs, at: at(0) ? at : null, rangeKm: range, fuel, towns, stopKms, dayEnds, coverageGaps: covGaps.p ?? [] });
+  const sugCard = card("Suggested stops", list.length ? `${list.length}` : "");
+  if (!list.length) sugCard.append(line("ok-line", "Your stops already cover fuel, rests and daylight."));
+  for (const sg of list) {
+    const kind = SUGGESTION[sg.type];
+    const add = sg.type === "fuelGap" || readOnly() ? null : el("button", { className: "small secondary", textContent: "Add" });
+    add?.addEventListener("click", () => addSuggestion(sg, coarse, stopKms));
+    sugCard.append(el("div", { className: "sugg" }, el("div", { className: "ic", textContent: kind.icon }),
+      el("div", {}, el("div", { textContent: `${at(sg.km) ? `${hhmm(at(sg.km))} · ` : ""}${kind.title(sg)}` }), el("div", { className: "why", textContent: kind.why(sg, at) })), add));
+  }
+  cards.push(sugCard);
+  box.replaceChildren(...cards);
+}
+
+function addSuggestion(sg, coarse, stopKms) {
+  const [lon, lat] = sg.lon != null ? [sg.lon, sg.lat] : pointAt(coarse, sg.km);
+  const stop = newStop(lat, lon, sg.name ?? `${sg.type === "lunch" ? "Lunch" : sg.type === "fuel" ? "Fuel" : "Stop"} km ${Math.round(sg.km)}`, {});
+  if (sg.type === "dark") stop.overnight = true; else stop.purpose = PURPOSE_FOR[sg.type] ?? null;
+  state.trip.plan.stops.splice(insertIndex(stopKms, sg.km), 0, stop);
+  changed();
+}
+
+function card(title, right = "") {
+  return el("section", { className: "card" }, el("div", { className: "ctitle" }, title, right ? el("span", { className: "right muted small", textContent: right }) : null));
+}
+function line(cls, text) { return el("div", { className: `${cls} small`, textContent: text, style: "margin:4px 0" }); }
+function briefRow(whenText, title, detail, level) {
+  return el("div", { className: `brow${level ? ` ${level}` : ""}` }, el("div", { className: "when", textContent: whenText }),
+    el("div", { className: "what" }, el("b", { textContent: title }), detail ? el("div", { className: "muted small", textContent: detail }) : null));
+}
+
+const weatherCache = new Map();
+async function weatherFor(points) {
+  const key = points.map((p) => `${p.lat.toFixed(2)},${p.lon.toFixed(2)}`).join(";");
+  if (weatherCache.has(key)) return weatherCache.get(key);
+  try {
+    const lat = points.map((p) => p.lat.toFixed(3)).join(","), lon = points.map((p) => p.lon.toFixed(3)).join(",");
+    const res = await fetch(`${OPEN_METEO}?latitude=${lat}&longitude=${lon}&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m&wind_speed_unit=kmh&timezone=GMT&forecast_days=16`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const hourly = (Array.isArray(data) ? data : [data]).map((d) => d.hourly);
+    weatherCache.set(key, hourly);
+    return hourly;
+  } catch (_) { return null; }
+}
+
+let weatherMarkers = [];
+function clearWeatherMarkers() { for (const m of weatherMarkers) m.remove(); weatherMarkers = []; }
+function drawWeatherMarkers(rows) {
+  clearWeatherMarkers();
+  if (!map || !state.layers.weather) return;
+  for (const p of rows) {
+    const arrow = el("span", { className: "wind", textContent: "↑" });
+    arrow.style.transform = `rotate(${(p.h.from + 180) % 360}deg)`;
+    const lvl = windLevel(p.h.gust ?? 0);
+    const node = el("div", { className: `wxpin${lvl !== "ok" ? ` ${lvl}` : ""}`, title: `${hhmm(p.at)}: ${sky(p.h.code)}, rain ${p.h.rain ?? 0}%` },
+      el("b", { textContent: `${Math.round(p.h.temp)}°` }), arrow, `${Math.round(p.h.gust)}`, el("span", { className: "muted", textContent: hhmm(p.at) }));
+    weatherMarkers.push(new maplibregl.Marker({ element: node }).setLngLat([p.lon, p.lat]).addTo(map));
+  }
+}
+
 // ---------- Map ----------
 
 function setUpMap() {
@@ -435,6 +723,15 @@ function setUpMap() {
   map.addControl(new maplibregl.NavigationControl(), "top-right");
   map.on("load", () => {
     const empty = { type: "FeatureCollection", features: [] };
+    // Cell coverage: each site a circle of its estimated range in metres (pixels per metre doubles per zoom level;
+    // about 129,800 m per pixel at zoom 0 around latitude 34° S).
+    map.addSource("coverage", { type: "geojson", data: empty });
+    for (const [o, colour] of [["p", "#00B5E2"], ["m", "#5BC236"], ["c", "#E5332A"]]) {
+      map.addLayer({ id: `cov-${o}`, type: "circle", source: "coverage", filter: ["==", ["get", "o"], o], layout: { visibility: "none" }, paint: {
+        "circle-color": colour, "circle-opacity": 0.16, "circle-blur": 0.35,
+        "circle-radius": ["interpolate", ["exponential", 2], ["zoom"], 0, ["/", ["get", "r"], 129800], 22, ["/", ["*", ["get", "r"], 4194304], 129800]],
+      } });
+    }
     for (const id of ["safety", "smn", "vialidad", "events", "crime", "phone", "preview"]) map.addSource(id, { type: "geojson", data: empty });
     map.addLayer({ id: "safety-fill", type: "fill", source: "safety", paint: { "fill-color": ["match", ["get", "level"], "high", "#9B59B6", "medium", "#B39DDB", "#00000000"], "fill-opacity": 0.25 } });
     map.addLayer({ id: "smn-fill", type: "fill", source: "smn", paint: { "fill-color": ["get", "colour"], "fill-opacity": 0.25 } });
@@ -443,11 +740,21 @@ function setUpMap() {
     map.addLayer({ id: "preview-line", type: "line", source: "preview", paint: { "line-color": ["case", ["get", "routed"], "#4A90E2", "#9aa3ad"], "line-width": 4, "line-dasharray": [2, 1.5] } });
     map.addLayer({ id: "vialidad-line", type: "line", source: "vialidad", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": ["get", "colour"], "line-width": 4, "line-dasharray": [1, 1] } });
     map.addLayer({ id: "vialidad-point", type: "circle", source: "vialidad", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-color": ["get", "colour"], "circle-radius": 6, "circle-stroke-color": "#111", "circle-stroke-width": 1 } });
+    for (const [name, colour, minzoom, label] of POINT_LAYERS) {
+      map.addSource(name, { type: "geojson", data: empty });
+      map.addLayer({ id: `${name}-dot`, type: "circle", source: name, minzoom, layout: { visibility: "none" }, paint: {
+        "circle-color": colour, "circle-radius": ["interpolate", ["linear"], ["zoom"], minzoom, 3, 12, 6.5],
+        "circle-stroke-color": "#111", "circle-stroke-width": 1,
+      } });
+      if (label) map.addLayer({ id: `${name}-label`, type: "symbol", source: name, minzoom: 11, layout: { visibility: "none",
+        "text-field": ["coalesce", ["get", "n"], ["get", "b"], ""], "text-font": ["Noto Sans Regular"], "text-size": 11, "text-offset": [0, 1.1], "text-anchor": "top", "text-optional": true,
+      }, paint: { "text-color": "#eef0f2", "text-halo-color": "#111", "text-halo-width": 1.2 } });
+    }
     for (const id of ["events", "crime"]) {
       map.addLayer({ id: `${id}-ring`, type: "line", source: id, filter: ["==", ["geometry-type"], "Polygon"], paint: { "line-color": ["get", "colour"], "line-width": 1.5 } });
       map.addLayer({ id: `${id}-dot`, type: "circle", source: id, filter: ["==", ["geometry-type"], "Point"], paint: { "circle-color": ["get", "colour"], "circle-radius": 7, "circle-stroke-color": "#111", "circle-stroke-width": 1.5 } });
     }
-    for (const id of ["events-dot", "crime-dot", "vialidad-point", "vialidad-line", "smn-fill", "safety-fill"]) {
+    for (const id of ["events-dot", "crime-dot", "vialidad-point", "vialidad-line", "smn-fill", "safety-fill", ...POINT_LAYERS.map((l) => `${l[0]}-dot`)]) {
       map.on("click", id, (e) => { e.preventDefault(); popup(e, e.features[0]); });
       map.on("mouseenter", id, () => { map.getCanvas().style.cursor = "pointer"; });
       map.on("mouseleave", id, () => { map.getCanvas().style.cursor = ""; });
@@ -455,7 +762,7 @@ function setUpMap() {
     applyLayerToggles();
     drawEvents();
     drawRoutes();
-    loadSafety();
+    loadLayerFiles();
   });
   map.on("click", async (e) => {
     if (e.defaultPrevented || !state.trip || readOnly()) return;
@@ -484,6 +791,16 @@ function popup(e, feature) {
     add("name", p.headline);
     add("muted small", p.expires ? `Until ${new Date(p.expires).toLocaleString("es-AR")}` : "");
     add("small", p.areaText);
+  } else if (POINT_LAYERS.some((l) => `${l[0]}-dot` === feature.layer?.id)) {
+    const which = feature.layer.id.replace("-dot", "");
+    if (which === "tolls") { add("name", p.n || "Toll"); add("muted small", p.op); }
+    else if (which === "cameras") { add("name", p.k === "red_light" ? "Red-light camera" : "Speed camera"); add("muted small", p.v ? `Limit ${p.v} km/h` : ""); }
+    else if (which === "fuel") {
+      add("name", [p.b, p.n].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ") || "Fuel station");
+      add("muted small", p.h ? `Hours: ${p.h}` : "");
+      add("", p.s ? `Súper $${Math.round(p.s)}/L${p.d ? ` (${p.d})` : ""}` : "");
+    } else if (which === "lodging") { add("name", p.n || (p.k === "camp" ? "Campsite" : "Hotel")); add("muted small", p.k === "camp" ? "Campsite" : "Hotel"); }
+    else { add("name", p.n || "Mechanic"); add("muted small", "Repair shop"); }
   } else if (p.layer === "safety") {
     add("name", `${p.department}, ${p.province}`);
     add("", `Robberies ${p.year}: ${p.robberyRate} per 100,000 people (${p.level}). SNIC figures by department: for awareness only.`);
@@ -584,25 +901,68 @@ function drawEvents() {
   }))) });
 }
 
-let safetyLoaded = false;
-async function loadSafety() {
-  if (safetyLoaded || !state.layers.safety || !map?.getSource("safety")) return;
-  safetyLoaded = true;
-  try {
-    const res = await fetch("safety-zones.geojson");
-    const data = await res.json();
-    for (const f of data.features) f.properties.layer = "safety";
-    map.getSource("safety").setData(data);
-  } catch (_) { safetyLoaded = false; }
-}
+const POINT_LAYERS = [
+  // [file, colour, min zoom, labels]
+  ["tolls", "#F5A623", 5, true], ["cameras", "#E53935", 7, false], ["fuel", "#5fd08a", 7, true],
+  ["lodging", "#8e7cc3", 8, true], ["mechanics", "#7fa7c9", 8, true],
+];
+const LAYERS = {
+  events: ["events-ring", "events-dot"], crime: ["crime-ring", "crime-dot"], vialidad: ["vialidad-line", "vialidad-point"],
+  smn: ["smn-fill", "smn-line"], safety: ["safety-fill"], radar: ["radar"], covP: ["cov-p"], covM: ["cov-m"], covC: ["cov-c"],
+  ...Object.fromEntries(POINT_LAYERS.map(([n, , , label]) => [n, label ? [`${n}-dot`, `${n}-label`] : [`${n}-dot`]])),
+};
+const FILE_FOR = { safety: "safety-zones", covP: "coverage", covM: "coverage", covC: "coverage", tolls: "tolls", cameras: "cameras", fuel: "fuel", lodging: "lodging", mechanics: "mechanics" };
 
-const LAYERS = { events: ["events-ring", "events-dot"], crime: ["crime-ring", "crime-dot"], vialidad: ["vialidad-line", "vialidad-point"], smn: ["smn-fill", "smn-line"], safety: ["safety-fill"] };
 for (const box of document.querySelectorAll("[data-layer]")) {
-  box.addEventListener("change", () => { state.layers[box.dataset.layer] = box.checked; applyLayerToggles(); loadSafety(); renderAlong(); });
+  box.checked = !!state.layers[box.dataset.layer];
+  box.addEventListener("change", () => {
+    state.layers[box.dataset.layer] = box.checked;
+    applyLayerToggles(); loadLayerFiles(); renderAlong();
+    if (box.dataset.layer === "weather") renderBriefing();
+  });
 }
+$("layersButton").addEventListener("click", () => {
+  const open = $("layersPanel").hidden;
+  $("layersPanel").hidden = !open;
+  $("layersButton").setAttribute("aria-expanded", String(open));
+});
+
 function applyLayerToggles() {
   if (!map?.getLayer("events-dot")) return;
-  for (const [key, ids] of Object.entries(LAYERS)) for (const id of ids) map.setLayoutProperty(id, "visibility", state.layers[key] ? "visible" : "none");
+  for (const [key, ids] of Object.entries(LAYERS)) for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", state.layers[key] ? "visible" : "none");
+  if (!state.layers.weather) clearWeatherMarkers();
+}
+
+/** Loads the static files of the layers that are on, once each. */
+const sourceFilled = new Set();
+async function loadLayerFiles() {
+  if (!map?.getSource("events")) return;
+  for (const [key, file] of Object.entries(FILE_FOR)) {
+    if (!state.layers[key]) continue;
+    const source = file === "safety-zones" ? "safety" : file;
+    const { [file]: data } = await ensureFiles([file]);
+    if (file === "coverage") $("coverageNote").textContent = data ? `${data.features.length.toLocaleString("en")} cell sites. Circles show each site's estimated reach.` : "Not published yet: the weekly map build adds it.";
+    if (!data || sourceFilled.has(source)) continue;
+    if (file === "safety-zones") for (const f of data.features) f.properties.layer = "safety";
+    map.getSource(source).setData(data);
+    sourceFilled.add(source);
+  }
+  if (state.layers.radar) loadRadar();
+}
+
+let radarLoaded = false;
+async function loadRadar() {
+  if (radarLoaded) return;
+  radarLoaded = true;
+  try {
+    const info = await (await fetch(RAINVIEWER)).json();
+    const frame = info.radar?.past?.at(-1);
+    if (!frame) throw new Error("no frame");
+    map.addSource("radar", { type: "raster", tileSize: 256, maxzoom: 7, attribution: "RainViewer",
+      tiles: [`${info.host}${frame.path}/256/{z}/{x}/{y}/2/1_1.png`] });
+    map.addLayer({ id: "radar", type: "raster", source: "radar", paint: { "raster-opacity": 0.65 } }, "phone-line");
+    applyLayerToggles();
+  } catch (_) { radarLoaded = false; }
 }
 
 function renderAlong() {
