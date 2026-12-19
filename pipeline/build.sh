@@ -3,7 +3,8 @@
 #   out/pois.sqlite        POIs in the app's layout (poi + poiIndex R*Tree), fuel stations
 #                          merged with the Secretaría de Energía list (add_energia.py)
 #                          opening hours from the Shell and Axion station finders (fetch/add_brand_hours.py)
-#                          and Personal's cell towers from OpenCelliD (add_towers.py, tables tower + towerIndex)
+#                          and cell towers from OpenCelliD (add_towers.py: Personal in tower + towerIndex,
+#                          Movistar and Claro in carrierTower + carrierTowerIndex)
 #                          and named places for offline search (extract_places.py, tables place + placeSearch)
 #   out/speeds.sqlite      speed limits and fixed speed cameras (extract_speeds.py)
 #   out/argentina.pmtiles  OpenMapTiles-schema vector tiles (Planetiler)
@@ -114,7 +115,7 @@ json.dump(counts, open(sys.argv[1], "w"), sort_keys=True)
 PY
 fi
 
-echo "== Cell towers (OpenCelliD, Personal)"
+echo "== Cell towers (OpenCelliD: Personal, Movistar, Claro)"
 # OPENCELLID_TOKEN is a repository secret. OpenCelliD limits downloads per token per day, so the last good
 # file is kept in TOWERS_CACHE (a GitHub Actions cache) and used when the download fails.
 TOWERS_CACHE="${TOWERS_CACHE:-$OUT/towers-cache}"
@@ -139,6 +140,8 @@ if [ -f "$TOWERS_CSV" ]; then
 import json, sys
 counts = json.load(open(sys.argv[1])); towers = json.load(open(sys.argv[2]))
 counts["towers"] = towers["towers"]
+counts["towersMovistar"] = towers["towers_movistar"]
+counts["towersClaro"] = towers["towers_claro"]
 json.dump(counts, open(sys.argv[1], "w"), indent=2, sort_keys=True)
 PY
 else
