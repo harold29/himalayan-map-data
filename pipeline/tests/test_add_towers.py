@@ -22,11 +22,25 @@ class AddTowersTests(unittest.TestCase):
         cls.db.close()
 
     def test_counts(self):
-        # Two Rosario cells 60 m apart are one site; Movistar (7) and Claro (310) are left out; 0,0 and
+        # Two Rosario cells 60 m apart are one site; Movistar (7) and Claro (310) go to carrierTower; 0,0 and
         # another country are dropped; a broken row is skipped.
         self.assertEqual(self.counts, {
-            "towers": 2, "tower_cells": 3, "cells_per_net": {"7": 1, "34": 1, "310": 1, "341": 3},
+            "towers": 2, "tower_cells": 3, "towers_movistar": 1, "towers_claro": 1,
+            "cells_per_net": {"7": 1, "34": 1, "310": 1, "341": 3},
         })
+
+    def test_tower_stays_personal_only(self):
+        # Older app versions read every row of `tower` as Personal.
+        self.assertEqual(self.db.execute("SELECT count(*) FROM tower WHERE longitude < -64 OR longitude > -59").fetchone()[0], 0)
+
+    def test_other_carriers_in_carrier_tower(self):
+        rows = self.db.execute("SELECT operator, latitude, longitude FROM carrierTower ORDER BY operator").fetchall()
+        self.assertEqual([r[0] for r in rows], ["c", "m"])
+        self.assertAlmostEqual(rows[1][1], -31.42)
+        ids = self.db.execute(
+            "SELECT id FROM carrierTowerIndex WHERE minLat >= -34.7 AND maxLat <= -34.5 AND minLon >= -58.5 AND maxLon <= -58.3"
+        ).fetchall()
+        self.assertEqual(len(ids), 1)
 
     def test_site_keeps_newest_radio_and_update(self):
         lat, lon, radio, cells, updated = self.db.execute(
@@ -44,6 +58,7 @@ class AddTowersTests(unittest.TestCase):
     def test_running_twice_replaces(self):
         add_towers.add(os.path.join(HERE, "opencellid_sample.csv"), self.db_path)
         self.assertEqual(self.db.execute("SELECT count(*) FROM tower").fetchone()[0], 2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM carrierTower").fetchone()[0], 2)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 Offline map data for Argentina, used by a personal touring app. Each Release holds:
 
 - `argentina.pmtiles`: vector tiles (OpenMapTiles schema), built with Planetiler
-- `pois.sqlite`: fuel stations, hospitals, clinics, police, ATMs, camping, lodging and food, with an R*Tree index; and Personal's cell tower positions (`tower`, `towerIndex`) for likely dead zones
+- `pois.sqlite`: fuel stations, hospitals, clinics, police, ATMs, camping, lodging and food, with an R*Tree index; and cell tower positions for likely dead zones and signal maps: Personal in `tower`, `towerIndex`; Movistar and Claro in `carrierTower` (`operator` m/c), `carrierTowerIndex`
 - `pois.sqlite` also holds named places (`place`, FTS5 `placeSearch`) for offline search: towns, passes, border posts, viewpoints
 - `pois.sqlite` also holds toll booths and gantries (`toll`, `tollIndex`), and crime-rate safety zones by department (`safetyZone`, `safetyIndex`) from the Ministerio de Seguridad's SNIC figures (datos.gob.ar), matched to OSM department boundaries; awareness only, never used for routing
 - `speeds.sqlite`: roads with a speed limit or zone tag (`speedWay`, `speedIndex`) and fixed speed cameras (`camera`, `cameraIndex`)
