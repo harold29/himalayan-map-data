@@ -5,16 +5,17 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import {
   days, decodePolyline, hoursMinutes, isRoutedCurrent, lineKm, locate, move, newPlan, newStop, normalisePlan, PROFILES, PURPOSES,
   readValhalla, requests, ROLES, roleOf, applyRole, rowForSave, saveProblem, STOP_MINUTES, uuid, valhallaBody,
-} from "./plan.js?v=20261219c";
+} from "./plan.js?v=20261219d";
 import {
   alongTrip, circle, eventColour, isActive, KINDS, SEVERITY_LABELS, stretchFeatures, stretchState, windowText, SMN_COLOURS, townsForReports, vialidadColour, VIALIDAD_LABELS,
-} from "./events.js?v=20261219c";
+} from "./events.js?v=20261219d";
 import {
   bearingAt, clock, compass, DEFAULT_RANGE_KM, gaps, hhmm, insertIndex, longestGap, nearLine, ON_ROUTE_KM, pickHour, pointAt,
   coverageGaps, samples, tollPlazas, sky, suggestions, sunset, thin, windLevel, windSide,
-} from "./briefing.js?v=20261219c";
-import { addDays, attachDatePicker, longDay, todayAR } from "./datepicker.js?v=20261219c";
-import { areaFileName, areaGeoJSON, bboxFrom, bboxKm, coverageShare, inBbox, lineTouches, pointsIn, ringTouches } from "./area.js?v=20261219c";
+} from "./briefing.js?v=20261219d";
+import { addDays, attachDatePicker, longDay, todayAR } from "./datepicker.js?v=20261219d";
+import { filterRoutes, normaliseRoute, routeFacts, rowForNewRoute, SAVE_TAGS, SOURCE_LABELS, TAG_LABELS, tableMissing } from "./library.js?v=20261219d";
+import { areaFileName, areaGeoJSON, bboxFrom, bboxKm, coverageShare, inBbox, lineTouches, pointsIn, ringTouches } from "./area.js?v=20261219d";
 
 const SUPABASE_URL = "https://zdvhtqefheyltnqmlpaq.supabase.co";
 // Publishable key: meant to be public; every table is protected by row-level security.
@@ -48,6 +49,7 @@ const state = {
   weather: null,    // { key, points: [{ km, lon, lat, at, hour }] }
   markers: [],
   dirty: false,
+  library: { routes: [], selected: null, missing: false },
 };
 let map;
 
@@ -91,6 +93,7 @@ function openApp() {
   if (!map) setUpMap();
   loadTrips();
   loadEvents();
+  loadLibrary();
 }
 
 for (const tab of document.querySelectorAll(".tab")) {
@@ -99,6 +102,7 @@ for (const tab of document.querySelectorAll(".tab")) {
 function selectTab(name) {
   for (const t of document.querySelectorAll(".tab")) t.classList.toggle("active", t.dataset.tab === name);
   for (const body of document.querySelectorAll(".tabbody")) body.hidden = body.id !== `tab-${name}`;
+  drawLibrary();
 }
 
 // ---------- Trips ----------
@@ -762,7 +766,12 @@ function setUpMap() {
           ...[3, 5, 7, 9, 11, 13, 16].flatMap((z) => [z, ["max", 2.5, ["/", ["*", ["max", 3000, ["get", "r"]], 2 ** z], 129800]]])],
       } });
     }
-    for (const id of ["safety", "smn", "vialidad", "events", "crime", "phone", "preview", "stretches"]) map.addSource(id, { type: "geojson", data: empty });
+    for (const id of ["safety", "smn", "vialidad", "events", "crime", "library", "phone", "preview", "stretches"]) map.addSource(id, { type: "geojson", data: empty });
+    // Route library (Phase 6, L7): thin blue lines, the picked one amber; only while the Library tab is open.
+    map.addLayer({ id: "library-line", type: "line", source: "library", layout: { "line-cap": "round", "line-join": "round" }, paint: {
+      "line-color": ["case", ["get", "selected"], "#F5A623", "#6CB6FF"], "line-width": ["case", ["get", "selected"], 6, 3.5],
+    } });
+    map.on("click", "library-line", (e) => { if (!libraryOpen()) return; e.preventDefault(); pickRoute(e.features[0].properties.id); });
     map.addLayer({ id: "safety-fill", type: "fill", source: "safety", paint: { "fill-color": ["match", ["get", "level"], "high", "#9B59B6", "medium", "#B39DDB", "#00000000"], "fill-opacity": 0.25 } });
     map.addLayer({ id: "smn-fill", type: "fill", source: "smn", paint: { "fill-color": ["get", "colour"], "fill-opacity": 0.25 } });
     map.addLayer({ id: "smn-line", type: "line", source: "smn", paint: { "line-color": ["get", "colour"], "line-width": 1.5 } });
@@ -797,6 +806,7 @@ function setUpMap() {
     applyLayerToggles();
     drawEvents();
     drawRoutes();
+    drawLibrary();
     loadLayerFiles();
   });
   map.on("click", async (e) => {
@@ -1223,3 +1233,139 @@ async function currentWeather([lon, lat]) {
 }
 
 start();
+
+// ---------- Route library (Phase 6, L7) ----------
+// Reads and writes the Supabase table `route`, shared with the phone. Until that table exists it says so.
+
+const libraryOpen = () => document.querySelector('.tab[data-tab="library"]')?.classList.contains("active");
+
+async function loadLibrary() {
+  const { data, error } = await db.from("route").select("*").is("deleted_at", null).order("edited_at", { ascending: false });
+  state.library.missing = tableMissing(error);
+  $("libraryStatus").textContent = state.library.missing
+    ? "The route library isn't set up on the server yet (its table is waiting for Harold's OK)."
+    : error ? `Couldn't load the library: ${error.message}` : "";
+  state.library.routes = error ? [] : data.map(normaliseRoute);
+  // A link from the phone ("Open in the web planner") opens the route.
+  const wanted = new URLSearchParams(location.search).get("route");
+  if (wanted && state.library.routes.some((r) => r.id === wanted.toLowerCase())) {
+    selectTab("library");
+    pickRoute(wanted.toLowerCase());
+  }
+  renderLibrary();
+}
+
+function libraryFilter() {
+  const [minKm, maxKm] = ($("libLength").value || "-").split("-").map((v) => (v === "" ? null : Number(v)));
+  let bbox = null;
+  if ($("libOnMap").checked && map) {
+    const b = map.getBounds();
+    bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+  }
+  return {
+    text: $("librarySearch").value, bbox, minKm, maxKm, pavedOnly: $("libPaved").checked, curvy: $("libCurvy").checked,
+    minRating: $("libRated").checked ? 4 : null,
+  };
+}
+
+function shownRoutes() { return filterRoutes(state.library.routes, libraryFilter()); }
+
+function renderLibrary() {
+  const list = $("libraryList");
+  list.replaceChildren();
+  const routes = shownRoutes();
+  if (!state.library.missing && !state.library.routes.length) {
+    list.append(el("p", { className: "muted", textContent: "No saved routes yet. Save one on the phone, or plan a trip here and press Save to library." }));
+  } else if (!state.library.missing && !routes.length) {
+    list.append(el("p", { className: "muted", textContent: "No route matches. Try fewer filters." }));
+  }
+  for (const r of routes) {
+    const open = r.id === state.library.selected;
+    const card = el("div", { className: `card trip${open ? " selected" : ""}` },
+      el("div", { className: "name", textContent: r.name }),
+      el("div", { className: "facts" }, ...routeFacts(r).map((f) => el("span", { className: "badge", textContent: f }))),
+      el("div", { className: "muted small", textContent: [SOURCE_LABELS[r.source] ?? r.source, r.sourceDetail, ...r.tags.map((t) => TAG_LABELS[t] ?? t)].filter(Boolean).join(" · ") }));
+    if (open) {
+      for (const review of r.reviews.slice(0, 3)) {
+        card.append(el("div", { className: "small", textContent: `${"★".repeat(review.stars)} ${(review.tags ?? []).map((t) => TAG_LABELS[t] ?? t).join(", ")}${review.text ? ` — ${review.text}` : ""}` }));
+      }
+      const plan = el("button", { className: "secondary small", textContent: "Plan a trip on it" });
+      plan.addEventListener("click", (e) => { e.stopPropagation(); planFromRoute(r); });
+      card.append(el("div", { className: "actions" }, plan));
+    }
+    card.addEventListener("click", () => pickRoute(r.id));
+    list.append(card);
+  }
+  drawLibrary();
+}
+
+function pickRoute(id) {
+  state.library.selected = id;
+  const r = state.library.routes.find((x) => x.id === id);
+  if (r && map && r.line.length > 1) {
+    const b = new maplibregl.LngLatBounds();
+    for (const p of r.line) b.extend(p);
+    map.fitBounds(b, { padding: 60, maxZoom: 12 });
+  }
+  renderLibrary();
+}
+
+function drawLibrary() {
+  if (!map?.getSource("library")) return;
+  const routes = libraryOpen() ? shownRoutes() : [];
+  map.getSource("library").setData({ type: "FeatureCollection", features: routes.filter((r) => r.line.length > 1)
+    .sort((a, b) => (a.id === state.library.selected) - (b.id === state.library.selected))
+    .map((r) => lineFeature(r.line, { id: r.id, selected: r.id === state.library.selected })) });
+}
+
+/** A new trip with the route's ends as start and finish and a few via points on it, so the router follows it. */
+function planFromRoute(r) {
+  if (!confirmLeave()) return;
+  const plan = newPlan();
+  const pick = [0, 0.25, 0.5, 0.75, 1].map((f) => r.line[Math.round(f * (r.line.length - 1))]);
+  pick.forEach(([lon, lat], i) => {
+    const stop = newStop(lat, lon);
+    if (i > 0 && i < pick.length - 1) stop.kind = "via";
+    plan.stops.push(stop);
+  });
+  state.trip = { id: uuid(), name: r.name, startDate: "", status: "planned", plan, previousRev: 0, row: null };
+  state.dirty = true;
+  renderPlan();
+  selectTab("plan");
+  fitToPlan();
+}
+
+for (const id of ["librarySearch", "libOnMap", "libPaved", "libCurvy", "libRated", "libLength"]) {
+  $(id).addEventListener(id === "librarySearch" ? "input" : "change", renderLibrary);
+}
+
+// Save the previewed (or phone-routed) line of the open trip to the library.
+let saveTags = new Set();
+$("saveToLibrary").addEventListener("click", () => {
+  if (state.library.missing) { $("saveMessage").textContent = "The route library isn't set up on the server yet."; return; }
+  if (tripLine().length < 2) { $("saveMessage").textContent = "There's no route to save yet."; return; }
+  saveTags = new Set();
+  $("libName").value = state.trip?.name ?? "";
+  const tags = $("libTags");
+  tags.replaceChildren(...SAVE_TAGS.map((t) => {
+    const box = el("input", { type: "checkbox" });
+    box.addEventListener("change", () => (box.checked ? saveTags.add(t) : saveTags.delete(t)));
+    return el("label", { className: "chip" }, box, ` ${TAG_LABELS[t]}`);
+  }));
+  $("libSaveMessage").textContent = "";
+  $("librarySave").hidden = false;
+  selectTab("library");
+});
+$("libSaveCancel").addEventListener("click", () => { $("librarySave").hidden = true; });
+$("libSaveConfirm").addEventListener("click", async () => {
+  const p = state.trip?.plan;
+  const detail = p ? [PROFILES[p.profile]?.label, p.avoid.tolls && "no tolls", p.avoid.highways && "no highways"].filter(Boolean).join(", ") : null;
+  const made = rowForNewRoute({ name: $("libName").value, line: tripLine(), tags: [...saveTags], detail });
+  if (made.error) { $("libSaveMessage").textContent = made.error; return; }
+  $("libSaveMessage").textContent = "Saving…";
+  const { error } = await db.from("route").insert(made.row);
+  if (error) { $("libSaveMessage").textContent = `Couldn't save: ${error.message}`; return; }
+  $("librarySave").hidden = true;
+  state.library.selected = made.row.id;
+  await loadLibrary();
+});

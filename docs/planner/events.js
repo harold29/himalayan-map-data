@@ -1,7 +1,7 @@
 // Web planner, part 3 (docs/web-planner.md): the events on the map and "Along this trip", with the phone's rules
 // (RideCore LiveEvents.swift, RoadStatusPlacement.swift, OfficialWarnings.swift). No browser code; tested with
 // `node --test web/planner/tests`.
-import { distanceKm, locate } from "./plan.js?v=20261219c";
+import { distanceKm, locate } from "./plan.js?v=20261219d";
 
 export const KINDS = {
   closure: "Road closed", crash: "Crash", flood: "Flooding", snow_ice: "Snow or ice", fire_smoke: "Fire or smoke",
