@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>Himalayan · Web planner</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=20261219c">
+<link rel="stylesheet" href="style.css?v=20261219d">
 <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
 </head>
 <body>
@@ -35,6 +35,7 @@
       <button data-tab="trips" class="tab active">Trips</button>
       <button data-tab="plan" class="tab">Plan</button>
       <button data-tab="events" class="tab">Road news</button>
+      <button data-tab="library" class="tab">Library</button>
     </nav>
 
     <div id="tab-trips" class="tabbody">
@@ -97,6 +98,7 @@
         <div class="actions">
           <button id="save" class="primary">Save trip</button>
           <button id="townReports" class="secondary">Town reports</button>
+          <button id="saveToLibrary" class="secondary">Save to library</button>
           <button id="deleteTrip" class="danger">Delete</button>
         </div>
       </div>
@@ -108,6 +110,31 @@
       <p class="muted small">Turn map layers on and off with <b>Layers</b> on the map.</p>
       <div class="ctitle">Along this trip</div>
       <div id="along" class="muted">Open a trip to see what's along it.</div>
+    </div>
+    <div id="tab-library" class="tabbody" hidden>
+      <p class="muted small">Routes saved on the phone (after rides, from Plan, Go to, History or "This road is good") and here.</p>
+      <div class="search"><input id="librarySearch" placeholder="Search a name or tag" autocomplete="off"></div>
+      <div class="chips">
+        <label class="chip"><input type="checkbox" id="libOnMap"> On this map</label>
+        <label class="chip"><input type="checkbox" id="libPaved"> Paved only</label>
+        <label class="chip"><input type="checkbox" id="libCurvy"> Curvy</label>
+        <label class="chip"><input type="checkbox" id="libRated"> 4★ and up</label>
+      </div>
+      <div class="field">
+        <label class="flabel" for="libLength">Length</label>
+        <select id="libLength">
+          <option value="">Any</option><option value="0-100">Under 100 km</option><option value="100-300">100–300 km</option><option value="300-">Over 300 km</option>
+        </select>
+      </div>
+      <p id="libraryStatus" class="muted small"></p>
+      <div id="libraryList"></div>
+      <div id="librarySave" class="card form" hidden>
+        <div class="ctitle">Save this trip's route</div>
+        <div class="field"><label class="flabel" for="libName">Name</label><input id="libName" maxlength="160"></div>
+        <div id="libTags" class="chips"></div>
+        <div class="actions"><button id="libSaveConfirm" class="primary">Save</button><button id="libSaveCancel" class="secondary">Cancel</button></div>
+        <p id="libSaveMessage" class="muted small"></p>
+      </div>
     </div>
     <footer class="muted small">
       Map © <a href="https://openfreemap.org" target="_blank" rel="noreferrer">OpenFreeMap</a>, data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>.
@@ -155,6 +182,6 @@
     </div>
   </main>
 </section>
-<script type="module" src="app.js?v=20261219c"></script>
+<script type="module" src="app.js?v=20261219d"></script>
 </body>
 </html>

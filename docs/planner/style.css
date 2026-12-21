@@ -209,3 +209,6 @@ footer { margin-top: 24px; line-height: 1.6; }
   #mapWrap { min-height: 42%; }
   .layers { width: calc(100% - 24px); }
 }
+
+/* Route library (Phase 6, L7) */
+.card.trip.selected { outline: 2px solid var(--accent); }

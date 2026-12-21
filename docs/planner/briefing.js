@@ -2,7 +2,7 @@
 // fuel, coverage) and suggested stops, from the preview line and the map layers. Rules follow the phone where it has
 // them (RideCore CheckpointSuggestions: fuel before the range runs out, lunch 12:30–14:00, a rest every 2 h, stop
 // before dark). No browser code; tested with `node --test web/planner/tests/*.test.mjs`.
-import { distanceKm, locate } from "./plan.js?v=20261219c";
+import { distanceKm, locate } from "./plan.js?v=20261219d";
 
 /** Default usable range: Himalayan 450, 17 L tank, keep 3 L in reserve, about 3.7 L/100 km (editable on the page). */
 export const DEFAULT_RANGE_KM = 350;
